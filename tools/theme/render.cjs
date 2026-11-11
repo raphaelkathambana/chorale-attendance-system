@@ -34,7 +34,8 @@ function loadPlaywright() {
 const VIEWPORTS = [{ id: "mobile", width: 390, height: 844 }, { id: "desktop", width: 1440, height: 960 }];
 // Each screen is reached the way a user would: the app's own navigation functions.
 //   go     a JS string, or a list of steps with a settle between each (e.g. load a list, then open an item)
-//   state  fixture state for this screen (fixtures.cjs: role, year, myApology, emergency, birthdays, yearStart, tplSave, subs, subsSetup, mySubs).
+//   state  fixture state for this screen (fixtures.cjs: role, year, myApology, emergency, birthdays, yearStart, tplSave, subs, subsSetup, mySubs,
+//          subsPast, subsCarry, removed, payRead, memberEdit, adminPaused).
 //          A screen with state, or with fresh: true, boots the app fresh, and so does the screen after it, so nothing leaks.
 //   waiting  the screen's spinner is the state being checked (a call left in flight with HOLD), so don't report it as loading
 //   hover  a selector to hover before the screenshot. The mouse stays there, so hover screens go last in their list.
@@ -126,6 +127,24 @@ const SCREENS = {
       "document.getElementById('subsPayText').value = 'Sent the money to the chorale'; subsPayCheck()"] },
     { id: "subs-commit-dialog", state: { mySubs: "due" }, go: ["openProfile()", "openSubCommitDialog()"] },
     { id: "myatt-subs-line", state: { mySubs: "unpaid" }, go: "switchTab('myatt')" },
+    // Subscriptions, Stages 2 and 3 (11 Nov): the Unpaid view (nobody ticked, all ticked, after pausing), a past year with and
+    // without subscriptions, a carried balance on the card, the paste dialog while reading and with a refused date, the new-year
+    // preview listing carried balances, Edit Profile for a paused member, and a paused admin's notice.
+    { id: "subs-unpaid", state: { subs: "treasurer" }, go: ["switchTab('subscriptions')", "subsSetView('unpaid')"] },
+    { id: "subs-unpaid-picked", state: { subs: "treasurer" }, go: ["switchTab('subscriptions')", "subsSetView('unpaid')", "subsPickAll(true)"] },
+    { id: "subs-unpaid-done", state: { subs: "treasurer" }, go: ["switchTab('subscriptions')", "subsSetView('unpaid')", "subsPickAll(true)",
+      "pauseSubMembers(Object.keys(subsPick), document.getElementById('subsPauseGo'))"] },
+    { id: "subs-past-year", state: { subs: "admin", subsPast: "tracked" }, go: ["switchTab('subscriptions')", "setActiveYear('2024/25')"] },
+    { id: "subs-past-year-untracked", state: { subs: "admin" }, go: ["switchTab('subscriptions')", "setActiveYear('2024/25')"] },
+    { id: "profile-subs-carried", state: { mySubs: "carried" }, go: "openProfile()" },
+    { id: "subs-pay-reading", state: { mySubs: "due", payRead: "slow" }, waiting: true, go: ["openProfile()", "openSubPayDialog()",
+      "document.getElementById('subsPayText').value = 'UK9RK1H8LC Confirmed. Ksh1,000.00 sent to STRATHMORE CHORALE 0712345678 on 14/10/26 at 5:20 AM. New M-PESA balance is Ksh2,310.00.'; subsPayPasted()"] },
+    { id: "subs-pay-old", state: { mySubs: "due", payRead: "old" }, go: ["openProfile()", "openSubPayDialog()",
+      "document.getElementById('subsPayText').value = 'UK9RK1H8LC Confirmed. Ksh1,000.00 sent to STRATHMORE CHORALE 0712345678 on 14/10/26 at 5:20 AM. New M-PESA balance is Ksh2,310.00.'; subsPayPasted()"] },
+    { id: "year-carry", state: { year: "available", subsCarry: true }, go: "openYearPage()" },
+    { id: "member-edit-unpaid", state: { memberEdit: "unpaid" }, go: ["switchTab('members'); selectMember('Victor Otieno')", "showEditProfile('Victor Otieno')",
+      "var s = document.getElementById('epDetailSection'); if (s && s.style.display === 'none') toggleEditProfileDetails(); for (var el = document.querySelector('.ep-ms'); el; el = el.parentElement) { if (el.scrollHeight > el.clientHeight + 4 && el !== document.documentElement && el !== document.body) { el.scrollTop = el.scrollHeight; break; } }"] },
+    { id: "admin-paused-notice", state: { adminPaused: true, mySubs: "paused" }, go: "switchTab('record')" },
     // Chorale year: Start in flight (button busy, Approve/Reject disabled, the running note) and pressed a second time.
     { id: "year-starting", state: { year: "pending", yearStart: "running" }, waiting: true,
       go: ["openYearPage()", "nyTyped(yearInfo.nextLabel); startNewYearNow()"] },
@@ -150,6 +169,9 @@ const SCREENS = {
     { id: "myatt-subs-line", state: { mySubs: "due" }, go: "switchTab('myatt')" },
     { id: "profile-subs-paid", state: { mySubs: "paid" }, go: "openProfile()" },
     { id: "subs-treasurer-member", state: { subs: "treasurerMember", mySubs: "paid" }, go: ["switchTab('subscriptions')", "subsSetView('queue')"] },
+    // Paused for an unpaid subscription: the sign-in screen, and its pay dialog.
+    { id: "paused-screen", state: { removed: "unpaid", mySubs: "paused" }, go: "void 0" },
+    { id: "paused-screen-pay", state: { removed: "unpaid", mySubs: "paused" }, go: "openSubPayDialog()" },
   ]),
   "member-failed": [ // a member whose probation failed: the crimson restart card
     { id: "myatt", go: "switchTab('myatt')" },
@@ -171,7 +193,7 @@ const SCREENS = {
     { id: "past-year-dashboard", fresh: true, go: ["switchTab('dashboard')", "setActiveYear('2024/25')"] },
     { id: "profile", go: "openProfile()" },
     { id: "subs", state: { subs: "superadmin" }, go: "switchTab('subscriptions')" },
-    { id: "subs-past-year", state: { subs: "superadmin" }, go: ["switchTab('subscriptions')", "setActiveYear('2024/25')"] },
+    { id: "subs-past-year", state: { subs: "superadmin", subsPast: "tracked" }, go: ["switchTab('subscriptions')", "setActiveYear('2024/25')"] },
   ],
 };
 

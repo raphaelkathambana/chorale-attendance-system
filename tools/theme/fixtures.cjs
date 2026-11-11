@@ -319,12 +319,18 @@ const DETAILS_FULL = { admissionNumber: "140370", courseFaculty: "SCES", courseN
   phoneNumber: "+254 711 222333", passportNumber: "AK1234567", nationalIdNumber: "34567890", gender: "M", yearOfStudy: "3", memberStatus: "On Hiatus" };
 const REDACTED_FOR_SECTION_ADMINS = ["passportNumber", "nationalIdNumber", "nokName", "nokPhone", "nokRelationship", "nokResidence"];
 
-// ─── Subscriptions (Scripts §14, backend 9 Nov 2026) ─────────────────────────
+// ─── Subscriptions (Scripts §14, backend 9 and 11 Nov 2026) ──────────────────
 // Off by default so every other screen stays as it was: getUserRole() carries no
 // `subscriptions` caps (no tab) and getMySubscription() throws (no card, no line).
 // state.subs: "admin" | "treasurer" | "treasurerMember" | "section" | "paused" | "superadmin"
 // state.subsSetup: "none" (the Treasurer hasn't set the fee or a number yet)
 // state.mySubs: a SUBS_MINE key (the signed-in member's card)
+// state.subsPast: "tracked" (a past year that has subscriptions; by default past years report tracked: false)
+// state.subsCarry: true (the new-year preview lists the balances it will carry)
+// state.removed: "unpaid" (signed in while paused for an unpaid subscription: the paused sign-in screen)
+// state.payRead: "slow" (the "I've paid" check stays in flight) | "old" (a message dated before the year began)
+// state.memberEdit: "unpaid" (Edit Profile for a member paused by the Treasurer)
+// state.adminPaused: true (a full admin whose own membership is paused: the notice on every tab)
 const SUBS_YEAR = "2025/26", SUBS_FEE = 1000, SUBS_DEADLINE = "2025-11-30";
 const SUBS_MEMBERS = [
   { name: "Amani Wanjiru", status: "Paid", paid: 1000, balance: 0, dueDate: SUBS_DEADLINE, dueReason: "Deadline" },
@@ -337,7 +343,9 @@ const SUBS_MEMBERS = [
   { name: "Hellen Mutua", status: "On hiatus", paid: 0, balance: 0 },
   { name: "Ian Mwangi", status: "Not due yet", paid: 0, balance: 0 },
   { name: "Joy Wambui", status: "Not due yet", paid: 400, balance: 0 },
-  { name: "Victor Otieno", status: "Unpaid", paid: 0, balance: 1000, dueDate: SUBS_DEADLINE, dueReason: "Deadline", commitment: { id: "sub_c0", amount: 1000, payBy: "2026-09-30", lapsed: true }, commitmentPending: true },
+  { name: "Victor Otieno", status: "Unpaid", paid: 0, balance: 1400, arrears: 400, dueDate: SUBS_DEADLINE, dueReason: "Deadline", commitment: { id: "sub_c0", amount: 1000, payBy: "2026-09-30", lapsed: true }, commitmentPending: true },
+  // Not in PEOPLE (so no other screen changes): paused by the Treasurer for an unpaid subscription.
+  { name: "Kevin Mutiso", groups: ["Band"], status: "Unpaid", paid: 0, balance: 1000, dueDate: SUBS_DEADLINE, dueReason: "Deadline", paused: true, pausedOn: "2026-10-05" },
 ];
 const SUBS_SETTINGS = { fee: SUBS_FEE, deadline: SUBS_DEADLINE, receivingNumbers: [{ number: "0712345678", name: "STRATHMORE CHORALE" }],
   instructions: "Send Money to the Chorale line below, from your own line if you can.\nPaying for someone else too? Say who in the note." };
@@ -375,13 +383,18 @@ const SUBS_MINE = {
                items: [SUBS_ITEM({ id: "sub_c1", type: "Commitment", amount: 1000, status: "Approved", payBy: "2026-10-30", submittedAt: "2026-10-09 15:00" })] },
   paid:      { status: "Paid", owes: true, paid: 1000, balance: 0, dueDate: SUBS_DEADLINE, dueReason: "Deadline", items: [
                SUBS_ITEM({ id: "sub_r6", amount: 1000, status: "Confirmed", code: "UJ3PL0Q2ZX", paidAt: "2026-09-29 07:55", submittedAt: "2026-09-29 08:00" })] },
+  carried:   { status: "Part paid", owes: true, owed: 1400, arrears: 400, paid: 500, balance: 900, dueDate: SUBS_DEADLINE, dueReason: "Deadline", canCommit: true, items: [
+               SUBS_ITEM({ id: "sub_r7", amount: 500, status: "Confirmed", code: "UJ5TR8W1QA", paidAt: "2026-10-06 12:30", submittedAt: "2026-10-06 12:34" }),
+               SUBS_ITEM({ id: "sub_a1", type: "Arrears", amount: 400, status: "Carried", note: "Unpaid balance from 2024/25", source: "Rollover" })] },
+  paused:    { status: "Unpaid", owes: true, paid: 0, balance: 1000, dueDate: SUBS_DEADLINE, dueReason: "Deadline", canCommit: true, paused: true, pausedOn: "2026-10-05", items: [] },
   notdue:    { status: "Not due yet", owes: false, paid: 0, balance: 0, items: [] },
   notready:  { ready: false, status: "Not set up", owes: false, paid: 0, balance: 0, items: [] },
 };
 function subsMine(key) {
   const v = SUBS_MINE[key]; if (!v) throw new Error("Subscriptions are for members - your account has no Members row.");
-  return Object.assign({ year: SUBS_YEAR, fee: SUBS_FEE, deadline: SUBS_DEADLINE, ready: true, pendingAmount: 0, commitment: null, commitmentPending: false,
-    canCommit: false, instructions: SUBS_SETTINGS.instructions, receivingNumbers: SUBS_SETTINGS.receivingNumbers, treasurers: ["Faith Kerubo"], dueDate: "", dueReason: "" }, v);
+  return Object.assign({ year: SUBS_YEAR, yearStartsOn: "2025-11-01", fee: SUBS_FEE, deadline: SUBS_DEADLINE, ready: true, pendingAmount: 0, commitment: null, commitmentPending: false,
+    canCommit: false, instructions: SUBS_SETTINGS.instructions, receivingNumbers: SUBS_SETTINGS.receivingNumbers, treasurers: ["Faith Kerubo"], dueDate: "", dueReason: "",
+    owed: v.owes ? SUBS_FEE : 0, arrears: 0, paused: false, pausedOn: "" }, v);
 }
 function subsCapsFor(state) {
   const k = state.subs;
@@ -393,26 +406,42 @@ function subsCapsFor(state) {
   if (k === "superadmin") return { canView: true, canAct: false, canAppoint: false, scope: "all", section: "", treasurerPaused: false };
   return { canView: true, canAct: false, canAppoint: true, scope: "all", section: "", treasurerPaused: false };
 }
-function subsOverview(state) {
+// year: a past label when the call came through callForYear (the archive), else undefined.
+function subsOverview(state, year) {
   const caps = subsCapsFor(state) || { canView: true, canAct: false, canAppoint: false, scope: "all", section: "" };
-  const none = state.subsSetup === "none";
+  if (year && state.subsPast !== "tracked") {   // an archive from before subscriptions were in the app
+    return { year, yearStartsOn: "2024-11-01", pastYear: true, tracked: false, fee: 0, deadline: "", caps,
+      summary: { owing: 0, expected: 0, collected: 0, outstanding: 0, carried: 0, percentPaid: 0, counts: {}, waiting: 0, paused: 0, pastDeadline: 0 },
+      members: [], treasurers: [], settings: { fee: 0, deadline: "" } };
+  }
+  const none = state.subsSetup === "none" && !year;
   const groupsOf = n => (PEOPLE.find(p => p.name === n) || {}).groups || [];
-  let members = SUBS_MEMBERS.map(m => Object.assign({ pendingAmount: 0, commitment: null, commitmentPending: false, dueDate: "", dueReason: "" }, m, { groups: groupsOf(m.name) }));
-  if (none) members = members.map(m => Object.assign({}, m, { status: "Not set up", paid: 0, balance: 0, dueDate: "", dueReason: "", pendingAmount: 0, commitment: null, commitmentPending: false }));
+  const owing = ["Paid", "Part paid", "Committed", "Due", "Unpaid"];
+  let members = SUBS_MEMBERS.map(m => Object.assign({ pendingAmount: 0, commitment: null, commitmentPending: false, dueDate: "", dueReason: "", arrears: 0, paused: false, pausedOn: "" },
+    m, { groups: m.groups || groupsOf(m.name) }));
+  if (none) members = members.map(m => Object.assign({}, m, { status: "Not set up", paid: 0, balance: 0, arrears: 0, dueDate: "", dueReason: "", pendingAmount: 0, commitment: null, commitmentPending: false, paused: false, pausedOn: "" }));
+  // As a year ended: nothing left waiting, and it had no balance carried into it.
+  if (year) members = members.map(m => Object.assign({}, m, { pendingAmount: 0, commitmentPending: false, arrears: 0, balance: Math.min(m.balance, SUBS_FEE),
+    dueDate: m.dueDate ? "2024-11-30" : "", commitment: m.commitment ? Object.assign({}, m.commitment, { payBy: "2025-09-30", lapsed: m.commitment.lapsed }) : null,
+    pausedOn: m.pausedOn ? "2025-10-05" : "" }));
+  members = members.map(m => { const owes = owing.indexOf(m.status) !== -1; return Object.assign(m, { owes, owed: (owes ? SUBS_FEE : 0) + m.arrears }); });
+  if (!year && state.justPaused) members.forEach(m => { if (state.justPaused.indexOf(m.name) !== -1) { m.paused = true; m.pausedOn = FIXED_NOW.slice(0, 10); } });
   if (caps.scope === "section") members = members.filter(m => m.groups.indexOf(caps.section) !== -1);
-  const owing = ["Paid", "Part paid", "Committed", "Due", "Unpaid"], counts = {};
-  let expected = 0, collected = 0, outstanding = 0, waiting = 0;
+  const counts = {};
+  let expected = 0, collected = 0, outstanding = 0, waiting = 0, carried = 0, paused = 0, pastDeadline = 0;
   members.forEach(m => {
-    counts[m.status] = (counts[m.status] || 0) + 1; collected += m.paid;
-    if (owing.indexOf(m.status) !== -1) { expected += SUBS_FEE; outstanding += m.balance; }
+    counts[m.status] = (counts[m.status] || 0) + 1; collected += m.paid; carried += m.arrears;
+    if (m.owes) { expected += m.owed; outstanding += m.balance; }
+    if (m.paused) paused++; else if (m.status === "Unpaid") pastDeadline++;
     waiting += (m.pendingAmount ? 1 : 0) + (m.commitmentPending ? 1 : 0);
   });
-  const fee = none ? 0 : SUBS_FEE, deadline = none ? "" : SUBS_DEADLINE;
-  const out = { year: SUBS_YEAR, fee, deadline, caps,
-    summary: { owing: members.filter(m => owing.indexOf(m.status) !== -1).length, expected, collected, outstanding,
-               percentPaid: expected ? Math.round(Math.min(collected, expected) * 100 / expected) : 0, counts, waiting },
+  const fee = none ? 0 : SUBS_FEE, deadline = none ? "" : year ? "2024-11-30" : SUBS_DEADLINE;
+  const out = { year: year || SUBS_YEAR, yearStartsOn: year ? "2024-11-01" : "2025-11-01", pastYear: !!year, tracked: !none, fee, deadline, caps,
+    summary: { owing: members.filter(m => m.owes).length, expected, collected, outstanding, carried,
+               percentPaid: expected ? Math.floor(Math.min(collected, expected) * 100 / expected) : 0, counts, waiting, paused, pastDeadline },
     members, treasurers: SUBS_TREASURERS.map(t => caps.canAppoint ? Object.assign({}, t) : { name: t.name, appointedOn: t.appointedOn, appointedBy: t.appointedBy }),
     settings: { fee, deadline } };
+  if (year) return out;
   if (caps.canAct) {
     out.settings = none ? { fee: 0, deadline: "", receivingNumbers: [], instructions: "" } : SUBS_SETTINGS;
     out.queue = none ? [] : SUBS_QUEUE; out.recent = none ? [] : SUBS_RECENT;
@@ -427,18 +456,24 @@ const SUBS_EMAIL = '<div style="font-family:Arial,sans-serif;background:#FBF7EE;
 function subsFixtures(state) {
   return {
     getMySubscription: () => subsMine(state.mySubs),
-    previewMpesaMessage: text => /Confirmed/i.test(text || "") ? Object.assign({ kind: "sent" }, SUBS_READ)
+    previewMpesaMessage: text => state.payRead === "slow" ? HOLD
+      : state.payRead === "old" ? { ok: false, error: "That payment is dated 28 October 2025, before the 2025/26 year started on 1 November 2025, so it can't count towards this year's subscription. If you think that's wrong, speak to the Treasurer." }
+      : /Confirmed/i.test(text || "") ? Object.assign({ kind: "sent" }, SUBS_READ)
       : { ok: false, error: "That doesn't look like an M-Pesa Send Money confirmation. Paste the whole message, from the code to the date and time." },
     submitSubscriptionPayment: () => ({ success: true, id: "sub_new", code: "UK9RK1H8LC", amount: 1000 }),
     requestSubscriptionCommitment: () => ({ success: true, id: "sub_new" }),
     withdrawSubscriptionItem: () => ({ success: true }),
     getSubscriptionsOverview: () => subsOverview(state),
+    pauseUnpaidMembers: names => { const done = (names || []).filter(n => n !== "Victor Otieno"); state.justPaused = done;
+      return { success: true, paused: done, emailed: done.length,
+        skipped: (names || []).indexOf("Victor Otieno") !== -1 ? [{ name: "Victor Otieno", why: "not past their deadline any more" }] : [] }; },
+    restorePausedMember: name => ({ success: true, name, emailed: true }),
     previewTreasurerMpesaMessage: text => /Confirmed/i.test(text || "") ? Object.assign({ kind: "received" }, SUBS_READ, { name: "DENNIS OUMA", number: "0722***456" })
       : { ok: false, error: "That doesn't look like an M-Pesa confirmation. Paste the whole message as it arrived." },
-    confirmSubscriptionPayment: () => ({ success: true, emailed: 1 }),
+    confirmSubscriptionPayment: () => ({ success: true, emailed: 1, restored: [] }),
     rejectSubscriptionItem: () => ({ success: true, emailed: true }),
-    approveSubscriptionCommitment: () => ({ success: true, emailed: true }),
-    recordSubscriptionPayment: () => ({ success: true, id: "sub_new", emailed: true }),
+    approveSubscriptionCommitment: () => ({ success: true, emailed: true, restored: [] }),
+    recordSubscriptionPayment: () => ({ success: true, id: "sub_new", emailed: true, restored: [] }),
     updateSubscriptionSettings: p => Object.assign({ success: true }, p),
     sendSubscriptionReminders: o => o && o.preview ? { count: 4, names: ["Brian Otieno", "Dennis Ouma", "Esther Njeri", "Victor Otieno"], sampleHtml: SUBS_EMAIL } : { success: true, sent: 4, failed: [] },
     appointTreasurer: () => ({ success: true, treasurers: SUBS_TREASURERS }),
@@ -456,6 +491,9 @@ function fixtures(scenario, state) {
   const failed = scenario === "member-failed";
   const superAdmin = scenario === "superadmin";
   const roleFor = () => {
+    if (state.removed === "unpaid") return { role: "removed", subrole: "unpaid", detailStatus: "Unpaid Subscription", email: SELF.email, name: SELF.name, groups: SELF.groups,
+      section: "", repGroup: "", allowedSections: [], isAdminLike: false, readOnly: false, isMember: true, canViewPastYears: false, canStartNewYear: false,
+      adminContact: "admin@example.org", rejoinPending: false };
     if (isMember) return { role: "member", email: SELF.email, name: SELF.name, groups: SELF.groups, section: "", repGroup: "", allowedSections: [],
       isAdminLike: false, readOnly: false, isMember: true, canViewPastYears: false, canStartNewYear: false };
     if (superAdmin) return { role: "superAdmin", email: "oversight@example.org", name: "Peter Musyoka", groups: [], section: "", repGroup: "",
@@ -466,7 +504,9 @@ function fixtures(scenario, state) {
       isAdminLike: true, readOnly: false, isMember: true, canViewPastYears: true, canStartNewYear: true };
   };
   const fx = {
-    getUserRole: () => { const r = roleFor(), c = subsCapsFor(state); return c ? Object.assign(r, { subscriptions: c }) : r; },
+    getUserRole: () => { const r = roleFor(), c = subsCapsFor(state);
+      if (state.adminPaused) Object.assign(r, { membershipInactive: true, detailStatus: "Unpaid Subscription" });
+      return c ? Object.assign(r, { subscriptions: c }) : r; },
     getMembers: () => PEOPLE.map(p => ({ name: p.name, groups: p.groups, roles: p.roles, probation: p.name === "Joy Wambui", probationStart: "2026-09-01" })),
     getAllMemberNames: () => PEOPLE.map(p => p.name),
     getMemberList: memberList,
@@ -476,7 +516,8 @@ function fixtures(scenario, state) {
     countFilteredMembers: () => PEOPLE.length,
     getMemberHistory: historyFor,
     getMemberForEdit: name => { const m = memberList().find(x => x.name === name) || memberList()[0];
-      return Object.assign({}, m, { membership: { state: "active", detailStatus: "Active", active: true, availableActions: ["hiatus", "inactive"] }, choirPart: m.roles.Choir || "", bandRole: m.roles.Band || "", orchestraRole: m.roles.Orchestra || "", details: { courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "2", nationality: "Kenyan", gender: "F" } }); },
+      return Object.assign({}, m, { membership: state.memberEdit === "unpaid" ? { state: "unpaid", detailStatus: "Unpaid Subscription", active: false, availableActions: [] }
+        : { state: "active", detailStatus: "Active", active: true, availableActions: ["hiatus", "inactive"] }, choirPart: m.roles.Choir || "", bandRole: m.roles.Band || "", orchestraRole: m.roles.Orchestra || "", details: { courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "2", nationality: "Kenyan", gender: "F" } }); },
     // Section admins get passport, national ID and next of kin blank, listed in redacted[].
     getMemberDetails: () => {
       if (state.role !== "sectionAdmin") return Object.assign({}, DETAILS_FULL, { redacted: [] });
@@ -554,7 +595,9 @@ function fixtures(scenario, state) {
       actors: [...new Map(ACTIVITY.map(e => [e.actor, { email: e.actor, name: e.actorName }])).values()] }),
     // Chorale years
     getYearInfo: () => yearInfo(state, superAdmin),
-    previewNewYear: () => newYearPlan(state),
+    previewNewYear: () => state.subsCarry ? Object.assign(newYearPlan(state), { subscriptions: { total: 2400, pendingPayments: 2, pendingCommitments: 1,
+      carried: [{ name: "Brian Otieno", amount: 400 }, { name: "Dennis Ouma", amount: 1000 }, { name: "Kevin Mutiso", amount: 1000 }], paused: [{ name: "Kevin Mutiso", on: "2026-10-05" }] } })
+      : newYearPlan(state),
     // state.yearStart = "running": Start stays in flight (the waiting state); "already": the backend's second-Start notice.
     startNewYear: label => state.yearStart === "running" ? HOLD : state.yearStart === "already"
       ? (() => { throw new Error("The new year is already being started - this takes a few minutes. Reload the page in a few minutes to see it."); })()
@@ -566,7 +609,8 @@ function fixtures(scenario, state) {
   };
   Object.assign(fx, subsFixtures(state));
   // Archived-year reads go through callForYear(label, fn, args) and return fn's own shape.
-  fx.callForYear = (label, fn, args) => (fx[fn] ? fx[fn].apply(null, args || []) : (/^(get|list|count)/.test(fn) ? [] : { success: true }));
+  fx.callForYear = (label, fn, args) => fn === "getSubscriptionsOverview" ? subsOverview(state, label)
+    : (fx[fn] ? fx[fn].apply(null, args || []) : (/^(get|list|count)/.test(fn) ? [] : { success: true }));
   return fx;
 }
 

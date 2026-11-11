@@ -2140,6 +2140,7 @@ function epMembershipSection(m, d) {
     active:          ['prob-tag', 'background:var(--present-bg);color:var(--present)', 'ACTIVE'],
     rejoining:       ['prob-tag', 'background:var(--gold-100);color:var(--gold-700)', 'REJOINING'],
     hiatus:          ['prob-tag', 'background:var(--gold-100);color:var(--gold-700)', 'ON HIATUS'],
+    unpaid:          ['inactive-tag', '', 'PAUSED \u00b7 SUBSCRIPTION'],
     failedProbation: ['inactive-tag', '', 'PROBATION FAILED'],
     removed:         ['inactive-tag', '', 'INACTIVE']
   };
@@ -2154,7 +2155,9 @@ function epMembershipSection(m, d) {
     +     '<div class="ms-now"><span class="lbl">CURRENTLY</span>' + badge + '</div>'
     +   '</div>';
 
-  var hint = state === 'hiatus'
+  var hint = state === 'unpaid'
+    ? 'Paused by the Treasurer for an unpaid subscription — off the register, like a hiatus. It lifts by itself when they pay, pay part, or the Treasurer approves a commitment. The Treasurer can also bring them back from Subscriptions.'
+    : state === 'hiatus'
     ? 'On an approved break — absences aren’t counted against them. Reactivating returns them to active, <b>no probation</b>.'
     : (can.reinstateProbation || can.reinstateActive)
       ? (state === 'failedProbation'
@@ -2189,7 +2192,8 @@ function epMembershipSection(m, d) {
   }
   if (btns) h += '<div class="ms-acts">' + btns + '</div>';
 
-  return h + '<div class="ms-foot">Takes effect immediately — separate from Save changes.</div></div>';
+  // A paused member has no action here (the Treasurer lifts it), so there's nothing to "take effect".
+  return h + (state === 'unpaid' ? '' : '<div class="ms-foot">Takes effect immediately — separate from Save changes.</div>') + '</div>';
 }
 
 function epMsReason() {
@@ -3971,7 +3975,8 @@ function applyReadOnlyUI() {
 var adminTabs  = [{ id: "record", label: "Record" }, { id: "sessions", label: "Sessions" }, { id: "members", label: "Members" }, { id: "probation", label: "Probation", short: "Prob." }, { id: "requests", label: "Requests", short: "Reqs" }, { id: "dashboard", label: "Group Dashboard", short: "Stats" }, { id: "subscriptions", label: "Subscriptions", short: "Subs" }, { id: "communique", label: "Communiqué", short: "Send" }, { id: "birthdays", label: "Birthdays", short: "Bdays" }, { id: "activity", label: "Activity log", short: "Log" }, { id: "year", label: "Chorale year", short: "Year" }, { id: "myatt", label: "My attendance", short: "Mine" }];
 var memberTabs = [{ id: "myatt", label: "My attendance", short: "Attendance" }];
 
-google.script.run.withSuccessHandler(function (r) {
+// Named so the paused sign-in screen can open the app in place once a pause has lifted (§14h).
+function bootWithRole(r) {
   // Theme first: the server's saved preference overrides the pre-paint hint.
   if (window.ScTheme) ScTheme.fromServer(r.theme);
   userRole = r.role;
@@ -4029,7 +4034,8 @@ google.script.run.withSuccessHandler(function (r) {
   switchTab(firstTab);
   // Subscription line on My attendance (§14b). Quiet: nothing to show is not an error.
   if (isMemberAccount() && !isReadOnly()) loadMySubscription(null, true);
-}).withFailureHandler(function (e) {
+}
+google.script.run.withSuccessHandler(bootWithRole).withFailureHandler(function (e) {
   document.getElementById("authScreen").style.display = "none";
   document.getElementById("deniedScreen").style.display = "block";
   document.getElementById("deniedMsg").textContent = "Error: " + e.message;
@@ -4062,6 +4068,12 @@ var REJOIN_COPY = {
     placeholder: "I\u2019d love to come back \u2014 things have settled and I\u2019m ready to commit to rehearsals again.",
     note: "An admin reviews each request personally. Once you\u2019re approved you\u2019ll return on a short re-entry probation, and your record continues right where it left off."
   },
+  unpaid: {
+    badge: "II", cls: "is-unpaid",
+    eyebrow: "Membership paused \u00b7 subscription",
+    heading: function (f) { return "Nearly there,<br>" + f + "."; },
+    desc: "Your membership is paused because your subscription hasn\u2019t been paid. Pay it, pay part of it, or agree a date with the Treasurer below. You\u2019re active again as soon as the Treasurer confirms \u2014 no probation."
+  },
   hiatus: {
     badge: "II", cls: "",
     eyebrow: "Membership paused",
@@ -4092,6 +4104,15 @@ function showRejoinScreen(r) {
   set("rejoinDesc", cfg.desc);
   set("rejoinEmail", r.email || "\u2014");
 
+  if (sub === "unpaid") {
+    // The same Subscription card members have on their profile, with pay and commit (§14b-d).
+    setRejoinMode("unpaid");
+    mySubsOnPausedScreen = true;
+    var mount = document.getElementById("pausedSubsCard");
+    if (mount) mount.innerHTML = mySubsSkeletonHtml();
+    loadMySubscription(null, false);
+    return;
+  }
   if (sub === "hiatus") {
     setRejoinMode("hiatus");
     // The address comes from the server (ADMIN_CONTACT_EMAIL). Primary button opens
@@ -4127,9 +4148,9 @@ function showRejoinScreen(r) {
   setRejoinMode(r.rejoinPending ? "pending" : "form");
 }
 
-// One of "form" | "pending" | "hiatus"
+// One of "form" | "pending" | "hiatus" | "unpaid"
 function setRejoinMode(mode) {
-  var map = { form: "rejoinFormState", pending: "rejoinPendingState", hiatus: "rejoinHiatusState" };
+  var map = { form: "rejoinFormState", pending: "rejoinPendingState", hiatus: "rejoinHiatusState", unpaid: "rejoinUnpaidState" };
   var kept = document.querySelector("#rejoinScreen .rejoin-kept");
   for (var k in map) {
     var el = document.getElementById(map[k]);
@@ -4137,7 +4158,32 @@ function setRejoinMode(mode) {
   }
   // The history/points reassurance is about a lapsed record — a hiatus member never
   // lost standing, so it would read as faintly ominous there.
-  if (kept) kept.style.display = (mode === "hiatus") ? "none" : "flex";
+  if (kept) kept.style.display = (mode === "hiatus" || mode === "unpaid") ? "none" : "flex";
+}
+// Paused screen: "Check again" asks the server whether the Treasurer has confirmed yet.
+function pausedCheckAgain(btn) {
+  var done = beginAction("pausedCheck", [btn], "Checking…"); if (!done) return;
+  google.script.run.withSuccessHandler(function (r) {
+    done();
+    var box = document.getElementById("pausedBackNote");
+    if (r && r.role !== "removed") {
+      // Say so, then open the app right here: the first sign-in stopped at this screen, so nothing has started yet.
+      if (box) { box.style.display = "block"; box.innerHTML = '<b>You’re active again.</b> Opening the app…'; }
+      btn.style.display = "none";
+      setTimeout(function () {
+        try {
+          mySubsOnPausedScreen = false; mySubs = null;
+          document.getElementById("rejoinScreen").style.display = "none";
+          bootWithRole(r);
+        } catch (e) {
+          if (box) box.innerHTML = '<b>You’re active again.</b> Reload this page to open the app.';
+        }
+      }, subsReduceMotion() ? 0 : 900);
+      return;
+    }
+    loadMySubscription(null, true, true);
+    showToast("Still paused. It lifts as soon as the Treasurer confirms.", "info");
+  }).withFailureHandler(function (e) { done(); showToast(serverError(e), "error"); }).getUserRole();
 }
 // The desktop shell rule sets #appContainer { display:flex !important }, which would
 // otherwise override the inline display:none and bleed the empty app in behind the
@@ -4172,9 +4218,12 @@ function renderMembershipNotice(r) {
   if (!mount) return;
   if (!r || !r.membershipInactive || !userAccess.isAdminLike) { mount.innerHTML = ""; return; }
   var state = ((r.detailStatus || "") + "").trim() || "inactive";
+  var text = state === "Unpaid Subscription"
+    ? 'Your membership is <b>paused for an unpaid subscription</b> \u2014 you\u2019re signed in with admin access. <button type="button" class="subs-link" onclick="openMySubscription()">Pay or commit from your profile</button>'
+    : 'Your membership is currently <b>' + esc(state) + '</b> \u2014 you\u2019re signed in with admin access.';
   mount.innerHTML = '<div class="mstat-card">'
     + '<span class="mstat-badge" aria-hidden="true">II</span>'
-    + '<span class="mstat-text">Your membership is currently <b>' + esc(state) + '</b> \u2014 you\u2019re signed in with admin access.</span>'
+    + '<span class="mstat-text">' + text + '</span>'
     + '</div>';
 }
 
@@ -8018,7 +8067,7 @@ function setActiveYear(label) {          // label null/"" = back to the live yea
 
 // Views that exist per year (their loaders go through serverCall). Everything
 // else is live-year only and shows renderYearGate() while an archive is open.
-var YEAR_VIEW_TABS = ["sessions", "dashboard", "members", "requests", "activity", "view", "year", "profile"];
+var YEAR_VIEW_TABS = ["sessions", "dashboard", "members", "requests", "activity", "view", "year", "profile", "subscriptions"];
 var yearInfo = null;
 var activityLoaded = false;
 NAV_GLYPHS.activity = "\u2261";
@@ -8364,6 +8413,15 @@ function nyPreviewHtml() {
     return '<b>' + esc(c.name) + '</b> \u00b7 ' + c.carriedSessions + ' session' + (c.carriedSessions === 1 ? '' : 's') + ' done, ' + c.carriedAttended + ' attended \u00b7 since ' + esc(niceDay(c.probationStart));
   }, "Nobody is part-way through probation.");
   h += nyListHtml("Probation penalties cleared", p.penaltiesCleared, function (x) { return '<b>' + esc(x.name) + '</b> \u00b7 ' + esc(String(x.penalty)) + ' pts'; }, "None.");
+  if (p.subscriptions) {
+    var sc = p.subscriptions;
+    h += nyListHtml("Subscription balances carried into " + (p.nextLabel || "the new year") + (sc.total ? " · " + subsKsh(sc.total) : ""), sc.carried,
+      function (x) { return '<b>' + esc(x.name) + '</b> · ' + esc(subsKsh(x.amount)); }, "None — nobody has an unpaid balance.");
+    if (sc.pendingPayments) {
+      h += '<div class="subs-note" style="margin:0 0 12px">' + sc.pendingPayments + ' payment' + (sc.pendingPayments === 1 ? " is" : "s are")
+        +  ' still waiting for the Treasurer. ' + (sc.pendingPayments === 1 ? "It moves" : "They move") + ' into the new year’s queue, so nothing is lost.</div>';
+    }
+  }
   h += nyListHtml("3-AU offenses dropped", p.auOffensesDropped, function (x) { return '<b>' + esc(x.name) + '</b> \u00b7 ' + esc(niceDay(x.date)); }, "None \u2014 no streak crosses the boundary.");
   (p.warnings || []).filter(function (w) { return !/^Custom start/.test(w) && !/still Pending/i.test(w); })
     .forEach(function (w) { h += '<div class="ny-warn">' + esc(w) + '</div>'; });
@@ -8456,6 +8514,7 @@ function nyResultHtml(r) {
   if (sm.probationCarried) bits.push(sm.probationCarried + " probation" + (sm.probationCarried === 1 ? "" : "s") + " carried forward");
   if (sm.penaltiesCleared) bits.push(sm.penaltiesCleared + " penalt" + (sm.penaltiesCleared === 1 ? "y" : "ies") + " cleared");
   if (sm.auOffensesDropped) bits.push(sm.auOffensesDropped + " 3-AU offense" + (sm.auOffensesDropped === 1 ? "" : "s") + " dropped");
+  if (sm.subscriptions && sm.subscriptions.carried) bits.push(sm.subscriptions.carried + " subscription balance" + (sm.subscriptions.carried === 1 ? "" : "s") + " carried (" + subsKsh(sm.subscriptions.total).replace("\u00a0", " ") + ")");
   var h = '<div class="ny-done"><div class="ny-done-mark">\u2713</div><div class="ny-done-body">'
         + '<div class="ny-done-msg">' + esc(r.message || ("The " + (r.label || "new") + " year has started.")) + '</div>'
         + (bits.length ? '<div class="ny-done-sum">' + esc(bits.join(" \u00b7 ")) + '</div>' : '')
@@ -9559,7 +9618,14 @@ function subsPhone(n) { n = String(n || ""); return /^0\d{9}$/.test(n) ? n.slice
 var SUBS_STATUSES = ["Paid", "Part paid", "Committed", "Due", "Unpaid", "Not due yet", "Not required", "On hiatus", "Inactive", "Not set up"];
 var SUBS_OWING = ["Paid", "Part paid", "Committed", "Due", "Unpaid"];
 var SUBS_TONE = { "Paid": "t-ok", "Confirmed": "t-ok", "Approved": "t-ok", "Part paid": "t-warn", "Pending": "t-warn",
-                  "Committed": "t-info", "Due": "t-due", "Unpaid": "t-bad", "Rejected": "t-bad" };
+                  "Committed": "t-info", "Due": "t-due", "Carried": "t-due", "Unpaid": "t-bad", "Rejected": "t-bad", "Paused": "t-bad" };
+// Share of what's owed that's been paid, for a progress bar. Rounded DOWN and capped at 99
+// until every shilling is in, so the bar never looks full on Ksh 399 of 400.
+function subsPct(paid, owed) {
+  if (!(owed > 0)) return 0;
+  if (paid >= owed) return 100;
+  return Math.max(0, Math.min(99, Math.floor(paid * 100 / owed)));
+}
 function subsChip(st) { return '<span class="subs-chip ' + (SUBS_TONE[st] || "") + '">' + esc(st) + '</span>'; }
 // Why someone's due date isn't the general deadline (dueReason from the backend).
 function subsDueWhy(reason, forMember) {
@@ -9612,6 +9678,15 @@ function subsCopy(btn) {
     setTimeout(function () { btn.textContent = was; }, 1500);
   });
 }
+// While a pasted message is being checked, and when it can't be used. Big on purpose:
+// testers missed the old one-line "Reading..." and wondered why Send was greyed out.
+function subsReadingHtml(what) {
+  return '<div class="subs-reading" role="status" aria-live="polite"><span class="subs-spin" aria-hidden="true"></span>'
+    + '<div><b>Reading the message…</b><span class="s">' + esc(what) + '</span></div></div>';
+}
+function subsReadErrHtml(msg) {
+  return '<div class="subs-readerr" role="alert"><b>This message can’t be used.</b>' + esc(msg || "It couldn’t be read.") + '</div>';
+}
 // What was read from an M-Pesa message (member or Treasurer preview).
 function subsReadHtml(r) {
   return '<div class="subs-read"><div class="amt">' + subsKsh(r.amount) + '</div>'
@@ -9626,6 +9701,7 @@ var mySubs = null;
 var mySubsScrollTo = false;
 var mySubsSyncing = false;   // the card shows "Updating…" until the fresh copy arrives
 var mySubsMissing = false;   // getMySubscription failed (no Members row...): no placeholder
+var mySubsOnPausedScreen = false;   // signed in while paused for an unpaid subscription (§14h)
 // sync: true after the member changed something, so the card says it's updating.
 function loadMySubscription(cb, quiet, sync) {
   if (sync && mySubs) { mySubsSyncing = true; renderMySubscription(mySubs); }
@@ -9637,7 +9713,7 @@ function loadMySubscription(cb, quiet, sync) {
     if (!quiet) showToast(serverError(e), "error");
     mySubsSyncing = false;
     if (!mySubs) mySubsMissing = true;
-    var box = document.getElementById("mySubsCard");
+    var box = document.getElementById(mySubsOnPausedScreen ? "pausedSubsCard" : "mySubsCard");
     if (box && !mySubs) box.innerHTML = ""; else if (mySubs) renderMySubscription(mySubs);
   }).getMySubscription();
 }
@@ -9663,7 +9739,8 @@ function mySubsSkeletonHtml() {
     + '<div class="subs-skel" style="width:62%;height:12px;margin-top:12px"></div></div>';
 }
 function renderMySubscription(d) {
-  var box = document.getElementById("mySubsCard");
+  // The profile's mount, or the paused sign-in screen's (only one exists at a time).
+  var box = document.getElementById(mySubsOnPausedScreen ? "pausedSubsCard" : "mySubsCard");
   if (box) box.innerHTML = mySubsCardHtml(d);
   paintMySubsNudge();
   if (mySubsScrollTo && box && box.firstChild) {
@@ -9678,14 +9755,14 @@ function mySubsCardHtml(d) {
   if (!d) return "";
   var h = '<div class="card subs-card' + (mySubsSyncing ? " is-syncing" : "") + '"' + (mySubsSyncing ? ' aria-busy="true"' : "") + '>'
     + '<div class="subs-card-head"><div class="eyebrow">Subscription · ' + esc(d.year) + '</div>'
-    + '<div class="subs-card-end">' + subsSyncHtml(mySubsSyncing) + (d.ready ? subsChip(d.status) : "") + '</div></div>';
-  if (!d.ready) {
+    + '<div class="subs-card-end">' + subsSyncHtml(mySubsSyncing) + (d.ready || d.owes ? subsChip(d.status) : "") + '</div></div>';
+  if (!d.ready && !d.owes) {
     return h + '<div class="subs-quiet">Subscription details will appear here once the Treasurer has set them up.</div>' + mySubsHistoryHtml(d) + '</div>';
   }
+  var owed = d.owed || d.fee || 0;
   if (d.owes) {
-    var pct = d.fee ? Math.min(100, Math.round(d.paid * 100 / d.fee)) : 0;
-    h += '<div class="subs-amount"><span class="big">' + subsKsh(d.paid) + '</span><span class="of">paid of ' + subsKsh(d.fee) + '</span></div>'
-      +  '<div class="subs-bar' + (d.status === "Paid" ? "" : " is-part") + '"><span style="width:' + pct + '%"></span></div>';
+    h += '<div class="subs-amount"><span class="big">' + subsKsh(d.paid) + '</span><span class="of">paid of ' + subsKsh(owed) + '</span></div>'
+      +  '<div class="subs-bar' + (d.status === "Paid" ? "" : " is-part") + '"><span style="width:' + subsPct(d.paid, owed) + '%"></span></div>';
     if (d.status === "Paid") {
       h += '<div class="subs-meta">You’re fully paid for ' + esc(d.year) + '. Thank you.</div>';
     } else {
@@ -9693,6 +9770,9 @@ function mySubsCardHtml(d) {
       h += '<div class="subs-meta' + (late ? " is-late" : "") + '">Balance <b>' + subsKsh(d.balance) + '</b>'
         +  (d.dueDate ? ' · ' + (late ? "was due " : "due ") + '<b>' + esc(subsDate(d.dueDate)) + '</b>' + (why ? " (" + esc(why) + ")" : "") : "")
         +  '</div>';
+    }
+    if (d.arrears > 0 && d.status !== "Paid") {
+      h += '<div class="subs-note">Includes <b>' + subsKsh(d.arrears) + '</b> carried over from last year' + (d.fee ? ', on top of this year’s ' + subsKsh(d.fee) : '') + '. Payments clear the older balance first.</div>';
     }
   } else {
     h += '<div class="subs-quiet">' + mySubsNotOwingText(d) + '</div>';
@@ -9705,7 +9785,9 @@ function mySubsCardHtml(d) {
   if (d.commitment && d.commitment.lapsed && d.status === "Unpaid") {
     h += '<div class="subs-note t-bad">Your commitment to pay by ' + esc(subsDate(d.commitment.payBy)) + ' has passed.</div>';
   }
-  var payable = d.status !== "Paid" && d.status !== "Not required" && d.status !== "On hiatus" && d.status !== "Inactive";
+  // Someone who doesn't owe this year's fee can still clear a balance carried from last year.
+  var quiet = d.status === "Not required" || d.status === "On hiatus" || d.status === "Inactive";
+  var payable = d.ready && d.status !== "Paid" && (!quiet || d.balance > 0);
   if (payable) h += mySubsHowHtml(d);
   if (payable && !isReadOnly()) {
     h += '<div class="subs-acts"><button type="button" class="btn btn-primary" onclick="openSubPayDialog()">I’ve paid</button>'
@@ -9716,11 +9798,12 @@ function mySubsCardHtml(d) {
 }
 function mySubsNotOwingText(d) {
   var paid = d.paid > 0 ? " You’ve paid " + subsKsh(d.paid) + " so far." : "";
+  var carried = d.balance > 0 ? " You still have <b>" + subsKsh(d.balance) + "</b> carried over from last year." : "";
   switch (d.status) {
-    case "Not due yet":  return "You’ll owe the " + esc(d.year) + " fee of " + subsKsh(d.fee) + ", due a month after you pass probation." + paid;
+    case "Not due yet":  return "You’ll owe the " + esc(d.year) + " fee" + (d.fee ? " of " + subsKsh(d.fee) : "") + ", due a month after you pass probation." + paid + carried;
     case "Not required": return "There’s no fee for you in " + esc(d.year) + ": new members who pass probation from 1 September don’t pay for that year.";
-    case "On hiatus":    return "No fee is due while you’re on hiatus. When you come back you’ll have a month to pay, unless you’ve already paid this year." + paid;
-    case "Inactive":     return "No fee is due while your membership isn’t active." + paid;
+    case "On hiatus":    return "No fee is due while you’re on hiatus. When you come back you’ll have a month to pay, unless you’ve already paid this year." + paid + carried;
+    case "Inactive":     return "No fee is due while your membership isn’t active." + paid + carried;
     default:             return "";
   }
 }
@@ -9742,11 +9825,13 @@ function mySubsHistoryHtml(d) {
   if (!items.length) return "";
   var h = '<div class="subs-hist"><div class="form-label" style="margin-bottom:4px">History</div>';
   items.forEach(function (it) {
-    var isCom = it.type === "Commitment";
-    var what = isCom ? "Commitment · " + subsKsh(it.amount) + " by " + subsDate(it.payBy)
+    var isCom = it.type === "Commitment", isArr = it.type === "Arrears";
+    var what = isArr ? subsKsh(it.amount) + " · carried over"
+      : isCom ? "Commitment · " + subsKsh(it.amount) + " by " + subsDate(it.payBy)
       : subsKsh(it.amount) + (it.source === "Split" ? " · " + (it.note || "part of a shared payment")
         : it.source === "Treasurer" ? (it.code ? " · recorded by the Treasurer" : " · cash") : "");
-    var sub = isCom ? "Asked " + subsDate(it.submittedAt) : [it.code, subsDate(it.paidAt)].filter(Boolean).join(" · ");
+    var sub = isArr ? (it.note || "Unpaid balance from last year")
+      : isCom ? "Asked " + subsDate(it.submittedAt) : [it.code, subsDate(it.paidAt)].filter(Boolean).join(" · ");
     var extra = "";
     if (it.status === "Rejected" && it.reason) extra = '<div class="why">“' + esc(it.reason) + '”</div>';
     else if (it.status === "Confirmed" && /^Split:/.test(it.reason || "")) extra = '<div class="sub">' + esc(it.reason) + '</div>';
@@ -9801,33 +9886,53 @@ function openSubPayDialog() {
       '<h3 id="subsPayDlgTitle">I’ve paid.</h3>'
     + '<p>Paste the whole M-Pesa message you got after sending the money' + (nums.length ? ' to <b>' + esc(nums.join(" or ")) + '</b>' : "") + '. The Treasurer checks it and confirms.</p>'
     + '<div class="form-group"><label class="form-label" for="subsPayText">M-Pesa message</label>'
-    +   '<textarea id="subsPayText" rows="5" spellcheck="false" autocomplete="off" placeholder="e.g. UK9RK1H8LC Confirmed. Ksh1,070.00 sent to … on 9/11/26 at 5:20 AM…" oninput="subsPayChanged()"></textarea>'
+    +   '<textarea id="subsPayText" rows="5" spellcheck="false" autocomplete="off" placeholder="e.g. UK9RK1H8LC Confirmed. Ksh1,070.00 sent to … on 9/11/26 at 5:20 AM…" oninput="subsPayChanged()" onpaste="subsPayPasted()"></textarea>'
     +   '<div class="subs-hint">With or without the balance line. Only the code, amount, who it went to, date and time are kept.</div>'
     +   '<div id="subsPayRead"></div></div>'
     + '<div class="form-group"><label class="form-label" for="subsPayNote">Note for the Treasurer <span style="text-transform:none;letter-spacing:.02em;color:var(--ink-400)">· optional</span></label>'
     +   '<input type="text" id="subsPayNote" maxlength="300" placeholder="e.g. paid from my mum’s line"></div>'
     + '<div class="dialog-actions"><button type="button" class="btn btn-secondary" onclick="subsCloseDialog(\'subsPayDlg\')">Cancel</button>'
-    +   '<button type="button" class="btn btn-primary" id="subsPaySend" disabled onclick="subsPaySend(this)">Send to Treasurer</button></div>');
+    +   '<button type="button" class="btn btn-primary" id="subsPaySend" disabled onclick="subsPaySend(this)">Send to Treasurer</button></div>'
+    + '<div class="subs-sendhint" id="subsPayHint">Paste your M-Pesa message to continue.</div>');
+}
+// The Send button and the line under it always say what's being waited for.
+function subsPayState(state, payload) {
+  var out = document.getElementById("subsPayRead"), send = document.getElementById("subsPaySend"), hint = document.getElementById("subsPayHint");
+  if (out) out.innerHTML = state === "reading" ? subsReadingHtml("Send unlocks as soon as it’s been read. A few seconds.")
+                         : state === "ok" ? subsReadHtml(payload) : state === "error" ? subsReadErrHtml(payload) : "";
+  if (send && !send.getAttribute("aria-busy")) {
+    send.disabled = state !== "ok";
+    send.textContent = state === "reading" ? "Reading…" : "Send to Treasurer";
+  }
+  if (hint) {
+    hint.textContent = state === "reading" ? "" : state === "ok" ? "Check the amount and code above, then send."
+                     : state === "error" ? "Fix the message above to continue." : "Paste your M-Pesa message to continue.";
+  }
 }
 function subsPayChanged() {
   subsPayRead = null;
-  var send = document.getElementById("subsPaySend"); if (send) send.disabled = true;
-  var ta = document.getElementById("subsPayText"), out = document.getElementById("subsPayRead");
+  var ta = document.getElementById("subsPayText");
   clearTimeout(subsPayTimer); subsPaySeq++;
-  if (!ta || !out) return;
-  if (!ta.value.trim()) { out.innerHTML = ""; return; }
-  out.innerHTML = '<div class="subs-busy">Reading the message…</div>';
+  if (!ta) return;
+  if (!ta.value.trim()) { subsPayState("empty"); return; }
+  subsPayState("reading");
   subsPayTimer = setTimeout(subsPayCheck, 600);
+}
+// A paste is the whole message at once: check it straight away instead of waiting for typing to stop.
+function subsPayPasted() {
+  setTimeout(function () {
+    var ta = document.getElementById("subsPayText"); if (!ta || !ta.value.trim()) return;
+    clearTimeout(subsPayTimer); subsPayRead = null; subsPayState("reading"); subsPayCheck();
+  }, 0);
 }
 function subsPayCheck() {
   var ta = document.getElementById("subsPayText"); if (!ta) return;
   var text = ta.value, seq = ++subsPaySeq;
   previewSubPayment(text, function (r) {
-    var ta2 = document.getElementById("subsPayText"), out = document.getElementById("subsPayRead");
-    if (seq !== subsPaySeq || !ta2 || ta2.value !== text || !out) return;
+    var ta2 = document.getElementById("subsPayText");
+    if (seq !== subsPaySeq || !ta2 || ta2.value !== text) return;
     subsPayRead = r && r.ok ? r : null;
-    out.innerHTML = subsPayRead ? subsReadHtml(subsPayRead) : '<div class="subs-err">' + esc((r && r.error) || "That message couldn’t be read.") + '</div>';
-    var send = document.getElementById("subsPaySend"); if (send) send.disabled = !subsPayRead;
+    if (subsPayRead) subsPayState("ok", subsPayRead); else subsPayState("error", (r && r.error) || "");
   });
 }
 function subsPaySend(btn) {
@@ -9897,6 +10002,7 @@ var subsOverview = null;
 var subsFilters = { section: "All", status: "All", search: "" };
 var subsView = "members";        // members | queue | record | remind | settings | recent (the last five: Treasurer only)
 var subsLoading = false;
+var subsOverviewYear = "";   // which year subsOverview is for ("" = the live year)
 var subsHold = {};          // queue ids playing their exit; fresh data waits until they finish
 var subsDeferred = null;    // fresh overview that arrived during an exit
 var subsGone = {};          // ids decided in this session, kept out of any older copy
@@ -9904,18 +10010,25 @@ var subsBusy = {};          // queue id -> "Confirming…" while its call runs
 // refresh: true after an action (no repaint from the cache first, and the header says "Updating…").
 function loadSubscriptions(cb, refresh) {
   var box = document.getElementById("subsContent");
+  var key = ACTIVE_YEAR || "";
+  if (subsOverviewYear !== key) {                // a different year: never show one year's figures under another's label
+    subsOverview = null; subsOverviewYear = key; subsDeferred = null; subsHold = {};
+    subsView = "members"; subsFilters = { section: "All", status: "All", search: "" };
+    if (box) box.innerHTML = '<div class="loading"><div class="spinner"></div><div>Loading ' + (key ? esc(key) + " " : "") + 'subscriptions…</div></div>';
+  }
   if (subsOverview && !refresh) renderSubscriptions(subsOverview);
   subsLoading = true; subsPaintSync();
-  google.script.run.withSuccessHandler(function (d) {
+  serverCall("getSubscriptionsOverview", [{}], function (d) {
+    if ((ACTIVE_YEAR || "") !== key) return;       // the year changed while this was on its way
     subsLoading = false;
     subsOverview = d;
     renderSubscriptions(d, true);
     if (cb) cb(d);
-  }).withFailureHandler(function (e) {
+  }, function (e) {
     subsLoading = false; subsPaintSync();
     showToast(serverError(e), "error");
     if (box && !subsOverview) box.innerHTML = '<p class="loading">' + esc(serverError(e)) + '</p>';
-  }).getSubscriptionsOverview({});
+  });
 }
 function subsRefresh() { loadSubscriptions(null, true); }
 function subsPaintSync() {
@@ -9924,14 +10037,13 @@ function subsPaintSync() {
 }
 function exportSubscriptions(kind, btn) {
   var done = beginAction("subExport", [btn], kind === "pdf" ? "Preparing…" : "Exporting…"); if (!done) return;
-  var r = google.script.run.withSuccessHandler(function (out) {
+  serverCall(kind === "pdf" ? "exportSubscriptionsPDF" : "exportSubscriptionsCSV", [subsFilters], function (out) {
     done();
-    if (kind === "pdf") openPrintHTML(out); else downloadCSV_(out, "subscriptions.csv");
-  }).withFailureHandler(function (e) { done(); showToast("Export failed: " + serverError(e), "error"); });
-  if (kind === "pdf") r.exportSubscriptionsPDF(subsFilters); else r.exportSubscriptionsCSV(subsFilters);
+    if (kind === "pdf") openPrintHTML(out); else downloadCSV_(out, "subscriptions" + (ACTIVE_YEAR ? "-" + ACTIVE_YEAR.replace("/", "-") : "") + ".csv");
+  }, function (e) { done(); showToast("Export failed: " + serverError(e), "error"); });
 }
 function subsSetView(v) {
-  if (v !== subsView) { subsRecDone = null; subsRemind.sent = null; }
+  if (v !== subsView) { subsRecDone = null; subsRemind.sent = null; subsPauseDone = null; }
   subsView = v;
   if (subsOverview) renderSubscriptions(subsOverview);
   try { var t = document.getElementById("tab-subscriptions"); if (t && t.getBoundingClientRect().top < 0) window.scrollTo(0, 0); } catch (e) {}
@@ -9966,24 +10078,35 @@ function renderSubscriptions(d, bg) {
     if (d.summary && d.queue.length < before) d.summary.waiting = Math.max(0, (d.summary.waiting || 0) - (before - d.queue.length));
   }
   var c = d.caps || {};
+  // A past year is for reading: nobody acts on it, whatever their role.
+  var past = !!ACTIVE_YEAR;
+  if (past) c = { canView: c.canView, canAct: false, canAppoint: false, scope: c.scope, section: c.section, treasurerPaused: false, past: true };
   if (!c.canAct && subsView !== "members") subsView = "members";
   var q = d.queue || [];
   if (subsSplit.id && !q.some(function (x) { return x.id === subsSplit.id; })) subsSplit = { id: null, rows: [] };
   if (subsRejectId && !q.some(function (x) { return x.id === subsRejectId; })) subsRejectId = null;
   if (c.canAct && !subsSet) subsSet = subsSettingsDraft(d);
   var h = subsHeadHtml(d, c);
+  if (past && d.tracked === false) {
+    box.innerHTML = h + '<div class="empty-pane">Subscriptions weren’t tracked in ' + esc(d.year) + '.'
+      + '<div class="subs-hint" style="font-family:var(--f-sans);font-style:normal">They started in the app in 2026/27.</div></div>';
+    return;
+  }
+  if (past) {
+    h += '<div class="subs-banner is-quiet"><div class="t"><b>' + esc(d.year) + ' as it ended.</b>Anything still unpaid on the last day was carried into the next year, where payments clear it first.</div></div>';
+  }
   if (c.treasurerPaused) {
     h += '<div class="subs-banner is-quiet"><div class="t"><b>Your Treasurer access is paused.</b>It comes back when your own membership is active again. You can still view this page.</div></div>';
   }
   if (c.canAct && !subsIsSetUp(d) && subsView !== "settings") {
     h += '<div class="subs-banner"><div class="t"><b>Set up ' + esc(d.year) + ' subscriptions.</b>Set the fee, the deadline and the number members send money to. Members can’t send payments until then.</div>'
       +  '<button type="button" class="btn btn-primary" onclick="subsSetView(\'settings\')">Open settings</button></div>';
-  } else if (!c.canAct && !d.fee) {
+  } else if (!c.canAct && !d.fee && !past) {
     h += '<div class="subs-banner is-quiet"><div class="t">' + ((d.treasurers || []).length
           ? "The Treasurer hasn’t set up " + esc(d.year) + " subscriptions yet."
           : "No Treasurer has been appointed yet" + (c.canAppoint ? " — appoint one from the Treasurer panel." : ". A full admin appoints one.")) + '</div></div>';
   }
-  if (d.fee) h += subsKpisHtml(d, c);   // nothing to sum until there's a fee
+  if (d.fee || (d.summary && d.summary.expected > 0)) h += subsKpisHtml(d, c);   // nothing to sum until there's a fee or a carried balance
   if (c.canAct) h += subsTabsHtml(d);
   h += '<div class="subs-layout"><div class="subs-main">' + subsMainHtml(d, c) + '</div><div class="subs-side">' + subsSideHtml(d, c) + '</div></div>';
   h += '<datalist id="subsNameList">' + (d.members || []).map(function (m) { return '<option value="' + subsAttr(m.name) + '">'; }).join("") + '</datalist>';
@@ -10007,30 +10130,32 @@ function subsTypedValues() {
   return out;
 }
 function subsHeadHtml(d, c) {
-  var eb = "Subscriptions · " + d.year + (c.scope === "section" ? " · " + c.section : "") + (c.canAct ? " · Treasurer" : "");
+  var eb = "Subscriptions · " + d.year + (c.scope === "section" ? " · " + c.section : "") + (c.canAct ? " · Treasurer" : "") + (c.past ? " · past year" : "");
+  var carried = d.summary && d.summary.carried > 0 ? " " + subsKsh(d.summary.carried) + " was carried in from last year." : "";
   var sub = d.fee
-    ? subsKsh(d.fee) + " per member" + (d.deadline ? ", due by " + subsDate(d.deadline) : "") + ". New members and returners get a month from the day they start owing."
-    : "One fee per member for the chorale year, paid by M-Pesa.";
+    ? subsKsh(d.fee) + " per member" + (d.deadline ? ", due by " + subsDate(d.deadline) : "") + ". New members and returners get a month from the day they start owing." + carried
+    : "One fee per member for the chorale year, paid by M-Pesa." + carried;
   return '<div class="subs-head"><div class="section-head" style="margin-top:0"><div class="eyebrow">' + esc(eb) + '</div><span class="gold-rule"></span>'
     + '<h2>' + (d.fee ? esc(subsKsh(d.fee)) + ' a member.' : 'Subscriptions.') + '</h2>'
     + '<p class="subtitle">' + esc(sub) + '</p></div>'
     + '<div class="subs-exports">' + subsSyncHtml(subsLoading || !!subsDeferred, "subsSync")
-    + '<button type="button" class="btn-export" onclick="exportSubscriptions(\'csv\', this)">CSV</button>'
-    + '<button type="button" class="btn-export" onclick="exportSubscriptions(\'pdf\', this)">PDF</button></div></div>';
+    + (d.tracked === false ? "" : '<button type="button" class="btn-export" onclick="exportSubscriptions(\'csv\', this)">CSV</button>'
+    + '<button type="button" class="btn-export" onclick="exportSubscriptions(\'pdf\', this)">PDF</button>') + '</div></div>';
 }
 function subsKpisHtml(d, c) {
   var s = d.summary || {}, n = s.counts || {};
   var stillOwe = Math.max(0, (s.owing || 0) - (n.Paid || 0));
   var k = '<div class="subs-kpis">'
     + '<div class="subs-kpi t-ok"><div class="eyebrow">Collected</div><div class="v"><span class="num">' + esc(subsKsh(s.collected)) + '</span><span class="sub">of ' + esc(subsKsh(s.expected)) + '</span></div>'
-    +   '<div class="subs-bar"><span style="width:' + Math.max(0, Math.min(100, s.percentPaid || 0)) + '%"></span></div></div>'
+    +   '<div class="subs-bar"><span style="width:' + subsPct(Math.min(s.collected || 0, s.expected || 0), s.expected || 0) + '%"></span></div></div>'
     + '<div class="subs-kpi' + (s.outstanding > 0 ? " t-bad" : "") + '"><div class="eyebrow">Outstanding</div><div class="v"><span class="num">' + esc(subsKsh(s.outstanding)) + '</span><span class="sub">' + stillOwe + ' still to pay</span></div></div>'
     + '<div class="subs-kpi"><div class="eyebrow">Paid in full</div><div class="v"><span class="num">' + (n.Paid || 0) + '</span><span class="sub">of ' + (s.owing || 0) + ' who owe</span></div></div>';
   if (c.canAct) {
     k += '<button type="button" class="subs-kpi is-link' + (s.waiting ? " t-warn" : "") + '" onclick="subsSetView(\'queue\')"><div class="eyebrow">Waiting for you</div>'
       +  '<div class="v"><span class="num">' + (s.waiting || 0) + '</span><span class="sub">to confirm or approve</span></div></button>';
   } else {
-    k += '<div class="subs-kpi' + (n.Unpaid ? " t-bad" : "") + '"><div class="eyebrow">Unpaid</div><div class="v"><span class="num">' + (n.Unpaid || 0) + '</span><span class="sub">past their deadline</span></div></div>';
+    k += '<div class="subs-kpi' + (n.Unpaid ? " t-bad" : "") + '"><div class="eyebrow">Unpaid</div><div class="v"><span class="num">' + (n.Unpaid || 0) + '</span><span class="sub">past their deadline'
+      +  (s.paused ? " · " + s.paused + " paused" : "") + '</span></div></div>';
   }
   k += '</div>';
   var chips = SUBS_STATUSES.filter(function (st) { return n[st]; }).map(function (st) {
@@ -10039,15 +10164,17 @@ function subsKpisHtml(d, c) {
   return k + (chips.length ? '<div class="subs-counts">' + chips.join("") + '</div>' : "");
 }
 function subsTabsHtml(d) {
-  var w = (d.queue || []).length;
-  var tabs = [["members", "Members"], ["queue", "Waiting"], ["record", "Record payment"], ["remind", "Reminders"], ["settings", "Settings"], ["recent", "History"]];
+  var w = (d.queue || []).length, u = subsPastDeadline(d).length;
+  var tabs = [["members", "Members"], ["queue", "Waiting"], ["unpaid", "Unpaid"], ["record", "Record payment", "Record"], ["remind", "Reminders"], ["settings", "Settings"], ["recent", "History"]];
   return '<div class="subs-tabs" role="tablist">' + tabs.map(function (t) {
+    var n = t[0] === "queue" ? w : t[0] === "unpaid" ? u : 0;
     return '<button type="button" role="tab" aria-selected="' + (subsView === t[0]) + '" class="subs-tab' + (subsView === t[0] ? " is-active" : "") + '" onclick="subsSetView(\'' + t[0] + '\')">'
-      + t[1] + (t[0] === "queue" && w ? '<span class="n">' + w + '</span>' : "") + '</button>';
+      + (t[2] ? '<span class="lg">' + t[1] + '</span><span class="sm">' + t[2] + '</span>' : t[1]) + (n ? '<span class="n' + (t[0] === "unpaid" ? " is-bad" : "") + '">' + n + '</span>' : "") + '</button>';
   }).join("") + '</div>';
 }
 function subsMainHtml(d, c) {
   if (subsView === "queue")    return subsQueueHtml(d);
+  if (subsView === "unpaid")   return subsUnpaidHtml(d);
   if (subsView === "record")   return subsRecordHtml(d);
   if (subsView === "remind")   return subsRemindHtml(d);
   if (subsView === "settings") return subsSettingsHtml(d);
@@ -10090,17 +10217,19 @@ function subsMembersListHtml(d) {
 function subsMemberRowHtml(m) {
   var owes = SUBS_OWING.indexOf(m.status) !== -1, late = m.status === "Unpaid";
   var why = subsDueWhy(m.dueReason, false), notes = [];
+  if (m.paused) notes.push("membership paused" + (m.pausedOn ? " " + subsShort(m.pausedOn) : ""));
   if (m.pendingAmount > 0) notes.push(subsKsh(m.pendingAmount) + " waiting to be confirmed");
   if (m.commitmentPending) notes.push("commitment waiting");
   if (m.commitment && !m.commitment.lapsed && m.status !== "Paid") notes.push("committed " + subsKsh(m.commitment.amount) + " by " + subsShort(m.commitment.payBy));
   if (m.commitment && m.commitment.lapsed && late) notes.push("commitment lapsed " + subsShort(m.commitment.payBy));
-  var quiet = !owes && !(m.paid > 0);
+  if (m.arrears > 0) notes.push(subsKsh(m.arrears) + " carried in");
+  var quiet = !owes && !(m.paid > 0) && !(m.balance > 0);
   return '<div class="subs-tr' + (quiet ? " is-quiet" : "") + '">'
     + '<div class="c-name"><div class="nm">' + esc(m.name) + '</div><div class="gr">' + esc((m.groups || []).join(" · ").toUpperCase()) + '</div></div>'
     + '<div class="c-status">' + subsChip(m.status) + '</div>'
     + '<div class="c-nums">'
     +   '<span><span class="l">Paid </span><b>' + (m.paid > 0 ? esc(subsKsh(m.paid)) : "—") + '</b></span>'
-    +   '<span><span class="l">Balance </span><b>' + (owes && m.balance > 0 ? esc(subsKsh(m.balance)) : "—") + '</b></span>'
+    +   '<span><span class="l">Balance </span><b>' + (m.balance > 0 ? esc(subsKsh(m.balance)) : "—") + '</b></span>'
     +   '<span' + (late ? ' class="late"' : "") + '><span class="l">Due </span><b>' + (m.dueDate && owes ? esc(subsShort(m.dueDate)) : "—") + '</b>'
     +     (why && owes ? ' <span class="why">' + esc(why) + '</span>' : "") + '</span>'
     + '</div>'
@@ -10110,7 +10239,7 @@ function subsMemberRowHtml(m) {
 
 // Side panel: the Treasurer (everyone), how members pay (Treasurer), what the statuses mean.
 function subsSideHtml(d, c) {
-  var h = subsTreasurerCardHtml(d, c);
+  var h = c.past ? "" : subsTreasurerCardHtml(d, c);
   if (c.canAct && subsIsSetUp(d)) {
     var s = d.settings;
     h += '<div class="card"><div class="subs-side-title">How members pay</div>'
@@ -10122,7 +10251,7 @@ function subsSideHtml(d, c) {
     +  '<p style="margin:0 0 6px">' + subsChip("Due") + ' owes, nothing paid, deadline not passed.</p>'
     +  '<p style="margin:0 0 6px">' + subsChip("Part paid") + ' something paid; safe at the deadline.</p>'
     +  '<p style="margin:0 0 6px">' + subsChip("Committed") + ' the Treasurer approved a date to pay by.</p>'
-    +  '<p style="margin:0 0 6px">' + subsChip("Unpaid") + ' past the deadline with nothing paid, or a commitment that lapsed.</p>'
+    +  '<p style="margin:0 0 6px">' + subsChip("Unpaid") + ' past the deadline with nothing paid, or a commitment that lapsed. The Treasurer may pause the membership until it’s sorted.</p>'
     +  '<p style="margin:0 0 6px">' + subsChip("Not due yet") + ' on probation; owes a month after passing.</p>'
     +  '<p style="margin:0">' + subsChip("Not required") + ' a new member who passed probation from 1 September.</p>'
     +  '</div></details></div>';
@@ -10187,10 +10316,14 @@ function subsLeave(id, tone, line) {
     setTimeout(finish, reduce ? 0 : 420);
   }, reduce ? 700 : 1100);
 }
+function subsBackNote(r) {
+  var b = (r && r.restored) || [];
+  return b.length ? " · " + b.join(", ") + (b.length === 1 ? " is" : " are") + " active again" : "";
+}
 function confirmSubPayment(id, allocations, btn) {
   var n = 1 + (allocations || []).length;
   subsQueueAct(id, btn, "Confirming…", "t-ok", n > 1 ? "Confirmed and split · " + n + " receipts sent" : "Confirmed · receipt sent",
-    function (r) { return "Confirmed · " + r.emailed + " receipt" + (r.emailed === 1 ? "" : "s") + " sent"; },
+    function (r) { return "Confirmed · " + r.emailed + " receipt" + (r.emailed === 1 ? "" : "s") + " sent" + subsBackNote(r); },
     function (r) { r.confirmSubscriptionPayment(id, allocations || []); });
 }
 function rejectSubItem(id, reason, btn) {
@@ -10198,7 +10331,7 @@ function rejectSubItem(id, reason, btn) {
     function (r) { r.rejectSubscriptionItem(id, reason); });
 }
 function approveSubCommitment(id, btn) {
-  subsQueueAct(id, btn, "Approving…", "t-ok", "Commitment approved · member told", function () { return "Commitment approved"; },
+  subsQueueAct(id, btn, "Approving…", "t-ok", "Commitment approved · member told", function (r) { return "Commitment approved" + subsBackNote(r); },
     function (r) { r.approveSubscriptionCommitment(id); });
 }
 var subsRecDone = null;   // { member, amount, method } after a payment is recorded
@@ -10206,7 +10339,7 @@ function recordSubPayment(p, btn) {
   subsCall("subRecord", btn, "Recording…", "Payment recorded · receipt sent", function (r) { r.recordSubscriptionPayment(p); },
     function (res) {
       var amt = p.amount || (subsRec.read && subsRec.read.amount) || 0;
-      subsRecDone = { member: p.member, amount: amt, method: p.method, emailed: !!(res && res.emailed) };
+      subsRecDone = { member: p.member, amount: amt, method: p.method, emailed: !!(res && res.emailed), back: !!(res && res.restored && res.restored.length) };
       subsRec = { member: "", method: subsRec.method, manual: false, message: "", read: null };
       renderSubscriptions(subsOverview);
     });
@@ -10377,6 +10510,99 @@ function subsRejectGo(btn) {
   rejectSubItem(btn.getAttribute("data-id"), reason, btn);
 }
 
+// Unpaid: who is past their deadline (the Treasurer chooses who to pause) and who is paused.
+var subsPick = {};          // names ticked in the past-deadline list
+var subsPauseDone = null;   // the last pause's result, shown once
+function subsPastDeadline(d) { return (d.members || []).filter(function (m) { return m.status === "Unpaid" && !m.paused; }); }
+function subsUnpaidHtml(d) {
+  var past = subsPastDeadline(d), paused = (d.members || []).filter(function (m) { return m.paused; });
+  var names = {}; past.forEach(function (m) { names[m.name] = true; });
+  Object.keys(subsPick).forEach(function (n) { if (!names[n]) delete subsPick[n]; });
+  var picked = Object.keys(subsPick).length, h = "";
+  if (subsPauseDone) {
+    var r = subsPauseDone, sk = r.skipped || [];
+    h += '<div class="card subs-outcome" role="status" style="margin-bottom:14px"><div class="subs-done-mark" aria-hidden="true">✓</div>'
+      +  '<h3>' + r.paused.length + ' membership' + (r.paused.length === 1 ? "" : "s") + ' paused.</h3>'
+      +  '<p>' + esc(r.paused.join(", ")) + '. ' + (!r.emailed ? "The email didn’t go out, so let them know yourself."
+            : r.emailed < r.paused.length ? r.emailed + " of " + r.paused.length + " were emailed their balance and how to come back. Let the rest know yourself."
+            : r.paused.length === 1 ? "They’ve been emailed their balance and how to come back." : "Each was emailed their balance and how to come back.") + '</p>'
+      +  (sk.length ? '<p class="subs-hint">Not paused: ' + esc(sk.map(function (k) { return k.name + " (" + k.why + ")"; }).join(", ")) + '.</p>' : "")
+      +  '</div>';
+  }
+  h += '<div class="card"><div class="subs-side-title">Past their deadline · ' + past.length + '</div>';
+  if (!past.length) {
+    h += '<div class="subs-meta">Nobody is past their deadline with nothing paid.</div>';
+  } else {
+    h += '<p class="subs-quiet" style="margin:0 0 12px">These members owe, have paid nothing, and have no approved date to pay by. Pausing takes someone off the register, like a hiatus. '
+      +  'They can still sign in to pay or commit, and they’re back to active as soon as you confirm a payment or approve a commitment. Nothing is paused unless you choose it.</p>'
+      +  '<label class="subs-pick is-all"><input type="checkbox" id="subsPickAll"' + (picked === past.length ? " checked" : "") + ' onchange="subsPickAll(this.checked)"><span class="who"><b>Select all</b></span></label>';
+    past.forEach(function (m) {
+      var bits = [(m.groups || []).join(" · ")];
+      if (m.commitment && m.commitment.lapsed) bits.push("commitment lapsed " + subsShort(m.commitment.payBy));
+      else if (m.dueDate) bits.push("was due " + subsShort(m.dueDate));
+      if (m.pendingAmount > 0) bits.push(subsKsh(m.pendingAmount) + " waiting in the queue");
+      if (m.commitmentPending) bits.push("commitment waiting in the queue");
+      h += '<label class="subs-pick"><input type="checkbox" data-n="' + subsAttr(m.name) + '"' + (subsPick[m.name] ? " checked" : "") + ' onchange="subsPickOne(this)">'
+        +  '<span class="who"><b>' + esc(m.name) + '</b><span>' + esc(bits.filter(Boolean).join(" · ")) + '</span></span>'
+        +  '<span class="amt">' + esc(subsKsh(m.balance)) + '</span></label>';
+    });
+    h += '<div class="subs-acts"><button type="button" class="btn btn-crimson" id="subsPauseGo" onclick="subsPauseGo(this)"' + (picked ? "" : " disabled") + '>'
+      +  (picked ? "Pause " + picked + " membership" + (picked === 1 ? "" : "s") : "Pause memberships") + '</button>'
+      +  '<button type="button" class="btn btn-secondary" onclick="subsRemindUnpaid()">Send a reminder first</button></div>';
+  }
+  h += '</div>';
+  h += '<div class="card" style="margin-top:12px"><div class="subs-side-title">Paused · ' + paused.length + '</div>';
+  if (!paused.length) h += '<div class="subs-meta">Nobody is paused for an unpaid subscription.</div>';
+  paused.forEach(function (m) {
+    h += '<div class="subs-person"><div><div class="nm">' + esc(m.name) + '</div><div class="since">'
+      +  (m.pausedOn ? "Paused " + esc(subsDate(m.pausedOn)) + " · " : "") + 'owes ' + esc(subsKsh(m.balance))
+      +  (m.pendingAmount > 0 ? " · " + esc(subsKsh(m.pendingAmount)) + " waiting in the queue" : "") + '</div></div>'
+      +  '<button type="button" class="btn-export" data-n="' + subsAttr(m.name) + '" onclick="subsRestoreGo(this)">Bring back</button></div>';
+  });
+  if (paused.length) h += '<div class="subs-hint">They come back by themselves when you confirm a payment or approve a commitment. “Bring back” is for a mistake, or an arrangement made outside the app.</div>';
+  return h + '</div>';
+}
+function subsPickOne(el) {
+  var n = el.getAttribute("data-n");
+  if (el.checked) subsPick[n] = true; else delete subsPick[n];
+  subsPauseDone = null; renderSubscriptions(subsOverview);
+}
+function subsPickAll(on) {
+  subsPick = {};
+  if (on) subsPastDeadline(subsOverview).forEach(function (m) { subsPick[m.name] = true; });
+  subsPauseDone = null; renderSubscriptions(subsOverview);
+}
+function subsRemindUnpaid() { subsRemind.statuses = ["Unpaid"]; subsRemind.preview = null; subsRemind.sent = null; subsSetView("remind"); }
+function pauseSubMembers(names, btn) {
+  subsCall("subPause", btn, "Pausing…", function (r) { return r.paused.length + " membership" + (r.paused.length === 1 ? "" : "s") + " paused"; },
+    function (r) { r.pauseUnpaidMembers(names); },
+    function (res) {
+      // Show it straight away; the refresh confirms it.
+      (subsOverview.members || []).forEach(function (m) { if (res.paused.indexOf(m.name) !== -1) { m.paused = true; m.pausedOn = todayStr(); } });
+      subsPauseDone = res; subsPick = {}; subsLoading = true;
+      renderSubscriptions(subsOverview);
+    });
+}
+function subsPauseGo(btn) {
+  var names = Object.keys(subsPick); if (!names.length) return;
+  if (!confirm("Pause " + names.length + " membership" + (names.length === 1 ? "" : "s") + "?\n\n" + names.join(", ")
+               + "\n\nEach is taken off the register and emailed their balance and how to come back.")) return;
+  pauseSubMembers(names, btn);
+}
+function restoreSubMember(name, btn) {
+  subsCall("subRestore_" + name, btn, "Bringing back…", name + " is active again", function (r) { r.restorePausedMember(name); },
+    function () {
+      (subsOverview.members || []).forEach(function (m) { if (m.name === name) { m.paused = false; m.pausedOn = ""; } });
+      subsPauseDone = null; subsLoading = true;
+      renderSubscriptions(subsOverview);
+    });
+}
+function subsRestoreGo(btn) {
+  var name = btn.getAttribute("data-n");
+  if (!confirm("Bring " + name + " back to active without a payment?\n\nThey’ll be emailed. Their balance stays as it is.")) return;
+  restoreSubMember(name, btn);
+}
+
 // Record a payment
 var subsRec = { member: "", method: "mpesa", manual: false, message: "", read: null };
 var subsRecTimer = null, subsRecSeq = 0;
@@ -10385,7 +10611,7 @@ function subsRecordHtml(d) {
     var x = subsRecDone;
     return '<div class="subs-form"><div class="card subs-outcome" role="status"><div class="subs-done-mark" aria-hidden="true">✓</div>'
       + '<h3>Recorded ' + esc(subsKsh(x.amount)) + ' for ' + esc(x.member) + '.</h3>'
-      + '<p>' + (x.method === "cash" ? "Cash payment, " : "M-Pesa payment, ") + 'confirmed straight away.' + (x.emailed ? " A receipt is on its way to them." : " They have no email on file, so no receipt was sent.") + '</p>'
+      + '<p>' + (x.method === "cash" ? "Cash payment, " : "M-Pesa payment, ") + 'confirmed straight away.' + (x.emailed ? " A receipt is on its way to them." : " They have no email on file, so no receipt was sent.") + (x.back ? " Their membership was paused; it’s <b>active again</b>." : "") + '</p>'
       + '<div class="subs-acts" style="margin-top:14px"><button type="button" class="btn btn-primary" onclick="subsRecAnother()">Record another</button>'
       + '<button type="button" class="btn btn-secondary" onclick="subsRecDone = null; subsSetView(\'members\')">See members</button></div></div></div>';
   }
@@ -10428,16 +10654,16 @@ function subsRecMsgChanged(v) {
   clearTimeout(subsRecTimer); subsRecSeq++;
   if (!out) return;
   if (!v.trim()) { out.innerHTML = ""; return; }
-  out.innerHTML = '<div class="subs-busy">Reading the message…</div>';
+  out.innerHTML = subsReadingHtml("You can record it as soon as it’s been read.");
   subsRecTimer = setTimeout(function () {
     var seq = ++subsRecSeq, text = v;
     previewTreasurerMessage(text, function (r) {
       var o = document.getElementById("subsRecRead");
       if (seq !== subsRecSeq || subsRec.message !== text || !o) return;
       subsRec.read = r && r.ok ? r : null;
-      o.innerHTML = subsRec.read ? subsReadHtml(subsRec.read) : '<div class="subs-err">' + esc((r && r.error) || "That message couldn’t be read.") + '</div>';
+      o.innerHTML = subsRec.read ? subsReadHtml(subsRec.read) : subsReadErrHtml((r && r.error) || "");
     });
-  }, 600);
+  }, 500);
 }
 function subsRecSubmit(btn) {
   subsRecKeep();

@@ -361,10 +361,13 @@ function getAccess_(ss, emailOverride) {
   //   "removed"         — Left via 3-AU removal → rejoin (fresh probation)
   //   "failedProbation" — failed probation → its own screen, same rejoin path
   //   "hiatus"          — planned break (On Hiatus) → welcome-back reactivation, no probation
+  //   "unpaid"          — paused by the Treasurer for an unpaid subscription → back to Active
+  //                       automatically once they pay, part-pay or get a commitment approved
   if (memberInfo) {
     var detail = getMemberDetailStatus_(ss, memberInfo.name);
     var subrole = "removed";
     if (detail === "On Hiatus") subrole = "hiatus";
+    else if (detail === SUBS_PAUSED_STATUS_) subrole = "unpaid";   // paused for an unpaid subscription: pay or commit to return
     else if (memberInfo.probationFailed) subrole = "failedProbation";
     return { role: "removed", subrole: subrole, detailStatus: detail, level: 0,
              email: email, name: memberInfo.name,
@@ -4947,6 +4950,9 @@ function getMemberForEdit(memberName) {
   } else if (detailStatus === "On Hiatus") {
     mState = "hiatus";
     actions = ["reactivateFromHiatus"];          // NEVER probation — they only paused
+  } else if (detailStatus === SUBS_PAUSED_STATUS_) {
+    mState = "unpaid";                           // the Treasurer's pause: no admin action here,
+    actions = [];                                // it lifts itself when the subscription is sorted
   } else {
     mState = member.probationFailed ? "failedProbation" : "removed";
     actions = ["reinstateProbation", "reinstateActive"];
@@ -7316,7 +7322,7 @@ function formatTime12_(t) {
 //   2. Run createBirthdayTrigger_() once from the editor (daily 6 AM check).
 //   3. (Poster, optional) create a Slides template, put its ID in BIRTHDAY_POSTER_TEMPLATE_ID.
 
-var CELEBRATE_STATUSES = ["Active", "Alumnus", "On Hiatus"];   // hiatus members still celebrated; never "Memorial"/"Left"
+var CELEBRATE_STATUSES = ["Active", "Alumnus", "On Hiatus", "Unpaid Subscription"];   // hiatus members still celebrated; never "Memorial"/"Left"
 var LEAP_DAY_OBSERVED  = "FEB28";                  // "FEB28" or "MAR01"
 var AUTO_SEND_MEMBER_CARD_DEFAULT = true;          // default when no setting saved yet
 
@@ -7644,6 +7650,9 @@ function buildGroupMessage_(mem) { return bdFill_(bdPick_(mem).group, mem); }
  */
 function dailyTasks_() {
   try { dailySchemaCheck_(); } catch (e) { Logger.log("Schema check: " + e); }
+  // Early on purpose: the day-before warning matters on one day a year, and must not be the
+  // step that's cut off if the job runs long.
+  try { subsDailyTasks_(getLiveSpreadsheet_()); } catch (e) { Logger.log("Subscriptions: " + e); }
   try { autoCloseUnneededApologies_(getSpreadsheet_()); } catch (e) { Logger.log("Apology cleanup: " + e); }
   try { syncConsecutiveAuOffenses_(getSpreadsheet_()); } catch (e) { Logger.log("AU sweep: " + e); }
   try { syncAutomaticRewards_(getSpreadsheet_()); } catch (e) { Logger.log("Reward sweep: " + e); }
@@ -8514,7 +8523,7 @@ function getConfigStatusList_(headerName) {
 // Every status the system itself can WRITE. The Config lists must contain these,
 // or a write will be rejected by the dropdown.
 var REQUIRED_MEMBER_SHEET_STATUSES = ["Active", "Inactive", "Rejoining"];
-var REQUIRED_MEMBER_DETAIL_STATUSES = ["Active", "Rejoining", "On Hiatus", "Left"];
+var REQUIRED_MEMBER_DETAIL_STATUSES = ["Active", "Rejoining", "On Hiatus", "Left", "Unpaid Subscription"];
 
 /**
  * DIAGNOSTIC — checks the Config status lists cover every state the system can
@@ -8771,6 +8780,10 @@ function adminReinstateMember(memberName, mode) {
   // mode "probation" (e.g. the UI offered the removal flow by mistake), a hiatus
   // member is reactivated, not put on probation.
   var detail = getMemberDetailStatus_(ss, memberName);
+  if (detail === SUBS_PAUSED_STATUS_) {
+    throw new Error("This membership is paused for an unpaid subscription. It comes back by itself when they pay, " +
+                    "part-pay or get a commitment approved - or the Treasurer can bring them back from Subscriptions.");
+  }
   var wasHiatus = (detail === "On Hiatus");
   if (wasHiatus) mode = "active";
 
@@ -10620,6 +10633,12 @@ function planNewYear_(ss, opts) {
     plan.warnings.push(plan.pendingApologiesArchived.length + " apology/request(s) for last year are still Pending. " +
       "Approve or reject them before starting - after the rollover they stay in the archive, unresolved.");
   }
+  // Subscriptions: what carries into the new year (read-only here).
+  plan.subscriptions = subsPlanCarry_(ss, S);
+  if (plan.subscriptions && plan.subscriptions.pendingCommitments) {
+    plan.warnings.push(plan.subscriptions.pendingCommitments + " commitment request(s) are still waiting for the Treasurer. " +
+      "They close with the year - ask the Treasurer to decide them first.");
+  }
   } finally {
     YEAR_BOUNDARY_OVERRIDE_ = prevOverride;
   }
@@ -10961,6 +10980,15 @@ function executeNewYearInner_(ss, who, opts) {
       c.setName(name);
       copied[name] = c;
     });
+    // Subscriptions go into the archive whole (their rows carry the year label).
+    [SUBS_SHEET_, SUBS_EVENTS_SHEET_].forEach(function (name) {
+      var src = ss.getSheetByName(name);
+      if (!src) return;
+      var c = src.copyTo(archive);
+      c.setName(name);
+      copied[name] = c;
+    });
+    subsTidyArchive_(archive, cur.label);
     defaults.forEach(function (sh) { try { archive.deleteSheet(sh); } catch (e) {} });
 
     // Archive keeps only old-year rows of the year-bound sheets.
@@ -10988,6 +11016,10 @@ function executeNewYearInner_(ss, who, opts) {
     liveTouched = true;
     // 4a. Probation carryover (replaces last year's - the archive holds the old copy).
     writeProbationCarryover_(ss, plan, cur.label);
+    // 4a-bis. Subscriptions: unpaid balances carry into the new year; the old rows leave.
+    var subsCarry = null;
+    try { subsCarry = subsRollover_(ss, cur.label, plan.nextLabel, S); }
+    catch (e) { report.warnings.push("Subscription balances were NOT carried over (" + e.message + "). The old rows are still in the Subscriptions sheet - nothing is lost."); }
     // 4b. Remove old-year rows, checking each against the archive count first.
     var removed = {};
     yearBoundSheets_().forEach(function (name) {
@@ -11012,14 +11044,15 @@ function executeNewYearInner_(ss, who, opts) {
     try { refreshAllRegisters_(ss); } catch (e) { report.warnings.push("Registers: " + e.message); }
 
     var summary = { archived: removed, kept: {}, probationCarried: plan.probationCarry.length,
-                    penaltiesCleared: pens, auOffensesDropped: auDropped };
+                    penaltiesCleared: pens, auOffensesDropped: auDropped, subscriptions: subsCarry };
     yearBoundSheets_().forEach(function (name) {
       var sh = ss.getSheetByName(name);
       if (sh) summary.kept[name] = Math.max(0, sh.getLastRow() - 1);
     });
     logActivity_("Started new year", plan.nextLabel,
       "Starts " + S + (plan.customStart ? " (custom)" : "") + ". Archived " + cur.label + " (" + JSON.stringify(removed) + "); probation carried for " + plan.probationCarry.length +
-      "; penalties cleared " + pens + "; 3-AU offenses dropped " + auDropped);
+      "; penalties cleared " + pens + "; 3-AU offenses dropped " + auDropped +
+      (subsCarry && subsCarry.carried ? "; subscription balances carried for " + subsCarry.carried + " (" + subsKsh_(subsCarry.total) + ")" : ""));
     return { success: true, label: plan.nextLabel, previousLabel: cur.label,
              archiveUrl: archive.getUrl(), backupUrl: backup ? backup.getUrl() : "", summary: summary,
              warnings: report.warnings.concat(plan.warnings),
@@ -11134,7 +11167,8 @@ function yearViewableFunctions_() {
     getActivityLog: getActivityLog,
     exportScoreboardCSV: exportScoreboardCSV, exportSessionsListCSV: exportSessionsListCSV, exportSessionCSV: exportSessionCSV,
     exportSessionPDF: exportSessionPDF, exportSessionsListPDF: exportSessionsListPDF,
-    exportDateCSV: exportDateCSV, exportDatePDF: exportDatePDF, exportDateRangeCSV: exportDateRangeCSV, exportDateRangePDF: exportDateRangePDF
+    exportDateCSV: exportDateCSV, exportDatePDF: exportDatePDF, exportDateRangeCSV: exportDateRangeCSV, exportDateRangePDF: exportDateRangePDF,
+    getSubscriptionsOverview: getSubscriptionsOverview, exportSubscriptionsCSV: exportSubscriptionsCSV, exportSubscriptionsPDF: exportSubscriptionsPDF
   };
 }
 
@@ -11226,6 +11260,12 @@ var SUBS_HEADERS_ = ["ID", "Year", "Type", "Member", "Amount", "Status", "M-Pesa
   "Message", "Note", "Pay By", "Submitted At", "Submitted By", "Decided At", "Decided By", "Reason", "Source", "Split From"];
 var SUBS_EVENT_HEADERS_ = ["Year", "Member", "Event", "Date", "Due By", "Not Required", "Logged At"];
 var SUBS_GONE_STATUSES_ = ["Left", "Alumnus", "Memorial"];
+// Stage 2 - paused for an unpaid subscription. Like On Hiatus (Members "Inactive", off the
+// register, points frozen), but the member can still sign in to pay or commit, and returns
+// to Active by itself, with no probation, once the Treasurer confirms a payment or approves
+// a commitment.
+var SUBS_PAUSED_STATUS_ = "Unpaid Subscription";
+var SUBS_BACK_LINE_ = "Your membership is <b>active again</b> from today, with no probation. Welcome back.";
 
 // Raph's Send Money pattern (9 Nov), adapted: whitespace collapsed before matching,
 // balance / transaction cost optional and never captured, recipient split into
@@ -11391,9 +11431,43 @@ function readSubsEvents_(ss, label) {
     var name = String(data[i][1]).trim();
     var ev = { event: String(data[i][2]).trim(), date: formatSheetDate_(data[i][3]), dueBy: formatSheetDate_(data[i][4]),
                notRequired: String(data[i][5]).trim().toLowerCase() === "yes" };
+    if (!ev.dueBy && !ev.notRequired) continue;                     // a log row (Paused, Warning sent...), not a due date
     if (!out[name] || ev.date >= out[name].date) out[name] = ev;   // later rows win ties
   }
   return out;
+}
+
+/**
+ * The same sheet doubles as a small log (rows with no Due By and no Not Required):
+ *   "Paused" / "Restored"            - membership paused for an unpaid subscription, and lifted
+ *   "Warning sent (due yyyy-mm-dd)"  - the day-before email, so it's sent once
+ *   "Flagged unpaid (due yyyy-mm-dd)"- the Treasurer was told this member passed their deadline
+ * Returns { paused: { name: date }, warned: { name: { event: true } }, flagged: { name: { event: true } } }.
+ */
+function readSubsLog_(ss, label) {
+  var sh = ss.getSheetByName(SUBS_EVENTS_SHEET_), out = { paused: {}, warned: {}, flagged: {} };
+  if (!sh || sh.getLastRow() < 2) return out;
+  var data = sh.getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][0]).trim() !== label) continue;
+    var name = String(data[i][1]).trim(), ev = String(data[i][2]).trim();
+    if (ev === "Paused") out.paused[name] = formatSheetDate_(data[i][3]);
+    else if (ev === "Restored") delete out.paused[name];
+    else if (ev.indexOf("Warning sent") === 0) (out.warned[name] = out.warned[name] || {})[ev] = true;
+    else if (ev.indexOf("Flagged unpaid") === 0) (out.flagged[name] = out.flagged[name] || {})[ev] = true;
+  }
+  return out;
+}
+/** Adds a log row for the current year. Never throws. */
+function subsLog_(ss, name, event, date) {
+  try {
+    var y = getCurrentYear_(getLiveSpreadsheet_());
+    ensureSubsEventsSheet_(ss).appendRow([y.label, name, event, date || todayStr_(), "", "", new Date()]);
+  } catch (e) { try { Logger.log("subsLog_ " + name + " " + event + ": " + e); } catch (e2) {} }
+}
+function subsAddDays_(ds, n) {
+  var p = String(ds).split("-"), d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + n, 12);
+  return d.getFullYear() + "-" + pad2_(d.getMonth() + 1) + "-" + pad2_(d.getDate());
 }
 
 /**
@@ -11431,7 +11505,11 @@ function subsIsReturning_(ss, m) {
 
 // ---------- status ----------
 function subsContext_(ss) {
-  var year = subsYear_(), s = readSubsSettings_(), ys = s.years[year.label] || {};
+  // A past year is read as it stood on its last day.
+  return subsContextFor_(ss, subsYear_(), (YEAR_VIEW_ && YEAR_VIEW_.endsOn) ? YEAR_VIEW_.endsOn : todayStr_());
+}
+function subsContextFor_(ss, year, today) {
+  var s = readSubsSettings_(), ys = s.years[year.label] || {};
   var details = {};
   var dsh = ss.getSheetByName(MEMBER_DETAILS_SHEET);
   if (dsh && dsh.getLastRow() > 1) {
@@ -11440,16 +11518,17 @@ function subsContext_(ss) {
       for (var i = 1; i < dd.length; i++) details[String(dd[i][0]).trim()] = String(dd[i][dm["member status"]]).trim();
     }
   }
-  return { year: year, settings: s, fee: Number(ys.fee) || 0, deadline: ys.deadline || "", today: todayStr_(),
+  return { year: year, settings: s, fee: Number(ys.fee) || 0, deadline: ys.deadline || "", today: today,
            details: details, rows: readSubsRows_(ss).filter(function (r) { return r.year === year.label; }),
-           events: readSubsEvents_(ss, year.label), cutoff: subsCutoff_(year.label) };
+           events: readSubsEvents_(ss, year.label), log: readSubsLog_(ss, year.label), cutoff: subsCutoff_(year.label) };
 }
 
 /** One member's position for the year. See the header comment for the rules. */
 function subsMemberStatus_(ctx, m) {
   var mine = ctx.rows.filter(function (r) { return r.member === m.name; });
-  var paidC = 0, pendC = 0, pendN = 0, com = null, comPending = false;
+  var paidC = 0, pendC = 0, pendN = 0, arrC = 0, com = null, comPending = false;
   mine.forEach(function (r) {
+    if (r.type === "Arrears") { arrC += subsCents_(r.amount); return; }       // carried in at the rollover
     if (r.type === "Payment" && r.status === "Confirmed") paidC += subsCents_(r.amount);
     if (r.type === "Payment" && r.status === "Pending") { pendC += subsCents_(r.amount); pendN++; }
     if (r.type === "Commitment" && r.status === "Approved" && (!com || r.decidedAt > com.decidedAt)) com = r;
@@ -11457,23 +11536,31 @@ function subsMemberStatus_(ctx, m) {
   });
   var detail = ctx.details[m.name] || "";
   var ev = ctx.events[m.name] || null;
-  var out = { name: m.name, groups: m.groups || [], fee: ctx.fee, paid: paidC / 100, balance: 0, owes: false,
+  // Paused for an unpaid subscription: inactive on the register, but still owing and still able to pay.
+  var paused = !m.active && detail === SUBS_PAUSED_STATUS_;
+  // Payments clear the oldest balance first, so whatever was carried in is paid off before this year's fee.
+  var arrLeftC = Math.max(0, arrC - paidC);
+  var out = { name: m.name, groups: m.groups || [], fee: ctx.fee, arrears: arrC / 100, owed: 0, paid: paidC / 100, balance: 0, owes: false,
               status: "", dueDate: "", dueReason: "", pendingAmount: pendC / 100, pendingCount: pendN,
               commitment: com ? { id: com.id, amount: com.amount, payBy: com.payBy, lapsed: com.payBy < ctx.today } : null,
-              commitmentPending: comPending, hasActivity: mine.length > 0 };
-  if (!ctx.fee) { out.status = "Not set up"; return out; }
-  if (!m.active || SUBS_GONE_STATUSES_.indexOf(detail) !== -1) {
+              commitmentPending: comPending, hasActivity: mine.length > 0,
+              paused: paused, pausedOn: paused ? ((ctx.log && ctx.log.paused[m.name]) || "") : "" };
+  if (!ctx.fee && !arrC) { out.status = "Not set up"; return out; }
+  if ((!m.active && !paused) || SUBS_GONE_STATUSES_.indexOf(detail) !== -1) {
     out.status = detail === "On Hiatus" ? "On hiatus" : "Inactive";
+    out.balance = arrLeftC / 100;                 // a carried balance stays on record (no emails go to former members)
     return out;
   }
-  if (m.probation) { out.status = "Not due yet"; return out; }
-  if (ev && ev.notRequired) { out.status = "Not required"; return out; }
+  if (m.probation && !paused) { out.status = "Not due yet"; out.balance = arrLeftC / 100; return out; }
+  var feeDue = !(ev && ev.notRequired);
+  if (!feeDue && !arrC) { out.status = "Not required"; return out; }
   out.owes = true;
-  var feeC = subsCents_(ctx.fee);
-  out.balance = Math.max(0, feeC - paidC) / 100;
-  if (ev) { out.dueDate = ev.dueBy; out.dueReason = ev.event; }
+  var owedC = arrC + (feeDue ? subsCents_(ctx.fee) : 0);
+  out.owed = owedC / 100;
+  out.balance = Math.max(0, owedC - paidC) / 100;
+  if (ev && ev.dueBy) { out.dueDate = ev.dueBy; out.dueReason = ev.event; }
   else { out.dueDate = ctx.deadline; out.dueReason = "Deadline"; }
-  if (paidC >= feeC) out.status = "Paid";
+  if (paidC >= owedC) out.status = "Paid";
   else if (com && !out.commitment.lapsed && paidC === 0) out.status = "Committed";
   else if (paidC > 0) out.status = "Part paid";
   else if (com && out.commitment.lapsed) out.status = "Unpaid";
@@ -11611,8 +11698,25 @@ function subsMemberEmail_(ss, name) {
 }
 function subsReceiptLine_(st, label) {
   if (st.status === "Paid") return "You're fully paid for " + subsEsc_(label) + ". Thank you.";
-  if (st.owes) return "Paid so far: <b>" + subsKsh_(st.paid) + "</b> of " + subsKsh_(st.fee) + ". Balance: <b>" + subsKsh_(st.balance) + "</b>.";
-  return "Paid so far this year: <b>" + subsKsh_(st.paid) + "</b>.";
+  if (st.owes) {
+    return "Paid so far: <b>" + subsKsh_(st.paid) + "</b> of " + subsKsh_(st.owed) +
+           (st.arrears > 0 ? " (" + subsKsh_(st.owed - st.arrears) + " for " + subsEsc_(label) + " plus " + subsKsh_(st.arrears) +
+                             " carried from last year - payments clear the older balance first)" : "") +
+           ". Balance: <b>" + subsKsh_(st.balance) + "</b>.";
+  }
+  return "Paid so far this year: <b>" + subsKsh_(st.paid) + "</b>." + (st.balance > 0 ? " Carried balance: <b>" + subsKsh_(st.balance) + "</b>." : "");
+}
+function subsHowToPayLines_(ctx) {
+  var l = [];
+  if (ctx.settings.instructions) l.push(subsEsc_(ctx.settings.instructions).replace(/\n/g, "<br>"));
+  if (ctx.settings.receivingNumbers.length) {
+    l.push("Send Money to: " + ctx.settings.receivingNumbers.map(function (n) { return subsEsc_(n.number + (n.name ? " (" + n.name + ")" : "")); }).join(" or ") + ".");
+  }
+  var url = "";
+  try { url = APP_URL || ScriptApp.getService().getUrl(); } catch (e) {}
+  l.push("After paying, " + (url ? '<a href="' + subsEsc_(url) + '">open the Chorale app</a>' : "open the Chorale app") +
+         " and paste the M-Pesa message under \"I've paid\".");
+  return l;
 }
 
 // =======================================================
@@ -11635,10 +11739,11 @@ function getMySubscription() {
                payBy: r.payBy, note: r.note, reason: r.reason, submittedAt: r.submittedAt, decidedAt: r.decidedAt,
                source: r.source, mine: r.submittedBy === me.email };
     });
-  var ready = !!(ctx.fee && ctx.settings.receivingNumbers.length);
+  var ready = !!((ctx.fee || st.arrears) && ctx.settings.receivingNumbers.length);
   return {
     year: ctx.year.label, fee: ctx.fee, deadline: ctx.deadline, ready: ready,
     status: st.status, owes: st.owes, paid: st.paid, balance: st.balance, dueDate: st.dueDate, dueReason: st.dueReason,
+    owed: st.owed, arrears: st.arrears, paused: st.paused, pausedOn: st.pausedOn, yearStartsOn: ctx.year.startsOn,
     pendingAmount: st.pendingAmount, commitment: st.commitment, commitmentPending: st.commitmentPending,
     canCommit: ready && st.owes && st.status !== "Paid" && !st.commitmentPending && !(st.commitment && !st.commitment.lapsed),
     instructions: ctx.settings.instructions, receivingNumbers: ctx.settings.receivingNumbers,
@@ -11655,11 +11760,12 @@ function previewMpesaMessage(text) {
   var me = subsMe_(false);
   try {
     var p = parseMpesa_(text, "sent");
-    var s = readSubsSettings_();
-    if (!(Number((s.years[subsYear_().label] || {}).fee) > 0)) throw new Error("The Treasurer hasn't set this year's fee yet.");
-    subsCheckRecipient_(s, p);
-    if (p.date > todayStr_()) throw new Error("That message is dated in the future.");
+    var ctx = subsContext_(me.ss), st = subsMemberStatus_(ctx, me.m);
+    if (!ctx.fee && !st.arrears) throw new Error("The Treasurer hasn't set this year's fee yet.");
+    subsCheckRecipient_(ctx.settings, p);
+    subsCheckPaymentDate_(ctx, st, p);
     subsCheckCodeFree_(readSubsRows_(me.ss), p.code, me.m.name);
+    if (ctx.year.startsOn && p.date < ctx.year.startsOn) subsCheckCodeNotArchived_(p.code);
     return { ok: true, code: p.code, amount: p.amount, name: p.name, number: p.number, date: p.date, time: p.time };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -11672,11 +11778,12 @@ function submitSubscriptionPayment(text, note) {
 }
 function submitSubscriptionPaymentCore_(text, note) {
   var me = subsMe_(true);
-  var s = readSubsSettings_(), year = subsYear_();
-  if (!(Number((s.years[year.label] || {}).fee) > 0)) throw new Error("The Treasurer hasn't set this year's fee yet.");
+  var ctx = subsContext_(me.ss), st = subsMemberStatus_(ctx, me.m), year = ctx.year;
+  if (!ctx.fee && !st.arrears) throw new Error("The Treasurer hasn't set this year's fee yet.");
   var p = parseMpesa_(text, "sent");
-  subsCheckRecipient_(s, p);
-  if (p.date > todayStr_()) throw new Error("That message is dated in the future.");
+  subsCheckRecipient_(ctx.settings, p);
+  subsCheckPaymentDate_(ctx, st, p);
+  if (year.startsOn && p.date < year.startsOn) subsCheckCodeNotArchived_(p.code);
   var id = subsNewId_();
   subsWithLock_(function () {
     var sh = ensureSubsSheet_(me.ss);
@@ -11699,7 +11806,7 @@ function requestSubscriptionCommitment(amount, payBy, note) {
 function requestSubscriptionCommitmentCore_(amount, payBy, note) {
   var me = subsMe_(true), ctx = subsContext_(me.ss);
   var st = subsMemberStatus_(ctx, me.m);
-  if (!ctx.fee) throw new Error("The Treasurer hasn't set this year's fee yet.");
+  if (!ctx.fee && !st.arrears) throw new Error("The Treasurer hasn't set this year's fee yet.");
   if (!st.owes) throw new Error("You don't owe a subscription for " + ctx.year.label + " right now.");
   if (st.status === "Paid") throw new Error("You're already fully paid for " + ctx.year.label + ".");
   if (st.commitmentPending) throw new Error("You already have a commitment waiting for the Treasurer.");
@@ -11750,10 +11857,12 @@ function getSubscriptionsOverview(filters) {
   var shown = subsFilter_(list, filters);
   var out = {
     year: ctx.year.label, fee: ctx.fee, deadline: ctx.deadline, caps: x.c, summary: summary,
+    yearStartsOn: ctx.year.startsOn, pastYear: !!YEAR_VIEW_, tracked: !!(ctx.fee || ctx.rows.length),
     members: shown.map(function (s) {
       return { name: s.name, groups: s.groups, status: s.status, paid: s.paid, balance: s.balance, dueDate: s.dueDate,
                dueReason: s.dueReason, pendingAmount: s.pendingAmount, commitment: s.commitment,
-               commitmentPending: s.commitmentPending };
+               commitmentPending: s.commitmentPending, owes: s.owes, owed: s.owed, arrears: s.arrears,
+               paused: s.paused, pausedOn: s.pausedOn };
     }),
     treasurers: ctx.settings.treasurers.map(function (t) {
       var o = { name: t.name, appointedOn: t.appointedAt, appointedBy: t.appointedBy };
@@ -11794,17 +11903,21 @@ function subsScopedStatuses_(ss, ctx, caps) {
     .sort(function (a, b) { return a.name.toLowerCase().localeCompare(b.name.toLowerCase()); });
 }
 function subsSummary_(ctx, list) {
-  var counts = {}, expectedC = 0, collectedC = 0, outstandingC = 0;
+  var counts = {}, expectedC = 0, collectedC = 0, outstandingC = 0, carriedC = 0, paused = 0, pastDeadline = 0;
   list.forEach(function (s) {
     counts[s.status] = (counts[s.status] || 0) + 1;
     collectedC += subsCents_(s.paid);
-    if (s.owes) { expectedC += subsCents_(ctx.fee); outstandingC += subsCents_(s.balance); }
+    carriedC += subsCents_(s.arrears);
+    if (s.owes) { expectedC += subsCents_(s.owed); outstandingC += subsCents_(s.balance); }
+    if (s.paused) paused++;
+    else if (s.status === "Unpaid") pastDeadline++;
   });
   var pendingN = list.reduce(function (n, s) { return n + s.pendingCount + (s.commitmentPending ? 1 : 0); }, 0);
+  // Rounded DOWN: the bar only reads 100% when every shilling is in.
   return { owing: list.filter(function (s) { return s.owes; }).length, expected: expectedC / 100,
-           collected: collectedC / 100, outstanding: outstandingC / 100,
-           percentPaid: expectedC ? Math.round(Math.min(collectedC, expectedC) * 100 / expectedC) : 0,
-           counts: counts, waiting: pendingN };
+           collected: collectedC / 100, outstanding: outstandingC / 100, carried: carriedC / 100,
+           percentPaid: expectedC ? Math.floor(Math.min(collectedC, expectedC) * 100 / expectedC) : 0,
+           counts: counts, waiting: pendingN, paused: paused, pastDeadline: pastDeadline };
 }
 function subsFilter_(list, f) {
   var q = String(f.search || "").trim().toLowerCase();
@@ -11856,6 +11969,11 @@ function confirmSubscriptionPayment(id, allocations) {
   });
   logActivity_("Confirmed subscription payment", res.r.member,
                subsKsh_(res.r.amount) + " (" + res.r.code + ")" + (res.allocs.length ? " - split with " + res.allocs.map(function (a) { return a.member; }).join(", ") : ""));
+  // Anyone this payment credits who was paused for an unpaid subscription is active again.
+  var restored = [];
+  [res.r.member].concat(res.allocs.map(function (a) { return a.member; })).forEach(function (n) {
+    if (subsRestoreIfPaused_(ss, n, "payment confirmed")) restored.push(n);
+  });
   var ctx = subsContext_(ss), byName = {};
   readAllMembers_(ss).forEach(function (m) { byName[m.name] = m; });
   var emailed = 0, eo = { label: ctx.year.label, sigKey: getSignaturePerson_("treasurer") ? "treasurer" : "general" };
@@ -11867,9 +11985,10 @@ function confirmSubscriptionPayment(id, allocations) {
                  "The Treasurer has confirmed your M-Pesa payment <b>" + subsEsc_(res.r.code) + "</b>" +
                  (a.member === res.r.member ? "" : " (paid by " + subsEsc_(res.r.member) + ")") + ": <b>" + subsKsh_(a.amount) + "</b> towards your " + subsEsc_(ctx.year.label) + " subscription.",
                  subsReceiptLine_(st, ctx.year.label)];
+    if (restored.indexOf(a.member) !== -1) lines.push(SUBS_BACK_LINE_);
     if (subsEmail_(m.email, "Payment received - " + subsKsh_(a.amount), lines, eo)) emailed++;
   });
-  return { success: true, emailed: emailed };
+  return { success: true, emailed: emailed, restored: restored };
 }
 
 /** Rejects a pending payment or commitment, with a reason the member sees. */
@@ -11910,11 +12029,12 @@ function approveSubscriptionCommitment(id) {
     return row;
   });
   logActivity_("Approved subscription commitment", r.member, subsKsh_(r.amount) + " by " + r.payBy);
+  var back = subsRestoreIfPaused_(ss, r.member, "commitment approved");
   var emailed = subsEmail_(subsMemberEmail_(ss, r.member), "Your commitment to pay was approved", [
     "Hi " + subsEsc_(r.member.split(" ")[0]) + ",",
     "The Treasurer approved your commitment to pay <b>" + subsKsh_(r.amount) + "</b> by <b>" + subsEsc_(r.payBy) + "</b>.",
-    "If that date passes without a payment, your subscription will show as unpaid."]);
-  return { success: true, emailed: emailed };
+    "If that date passes without a payment, your subscription will show as unpaid."].concat(back ? [SUBS_BACK_LINE_] : []));
+  return { success: true, emailed: emailed, restored: back ? [r.member] : [] };
 }
 
 /**
@@ -11984,13 +12104,15 @@ function recordSubscriptionPaymentCore_(p) {
       "submitted at": now, "submitted by": x.a.email, "decided at": now, "decided by": x.a.email, "source": "Treasurer" });
   });
   logActivity_("Recorded subscription payment", m.name, subsKsh_(amount) + (code ? " (" + code + ")" : " (cash)"));
+  var back = subsRestoreIfPaused_(ss, m.name, "payment recorded");
+  if (back) readAllMembers_(ss).forEach(function (y) { if (y.name === member) m = y; });   // fresh copy: active again
   var st = subsMemberStatus_(subsContext_(ss), m);
   var emailed = subsEmail_(m.email, "Payment received - " + subsKsh_(amount), [
     "Hi " + subsEsc_(m.name.split(" ")[0]) + ",",
     "The Treasurer has recorded your payment of <b>" + subsKsh_(amount) + "</b>" + (code ? " (M-Pesa " + subsEsc_(code) + ")" : " (cash)") +
     " towards your " + subsEsc_(year.label) + " subscription.",
-    subsReceiptLine_(st, year.label)]);
-  return { success: true, id: id, emailed: emailed };
+    subsReceiptLine_(st, year.label)].concat(back ? [SUBS_BACK_LINE_] : []));
+  return { success: true, id: id, emailed: emailed, restored: back ? [m.name] : [] };
 }
 
 /**
@@ -12090,10 +12212,12 @@ function subsExportRows_(filters) {
   var x = requireSubsView_(), ss = getSpreadsheet_(), ctx = subsContext_(ss);
   filters = filters || {};
   var list = subsFilter_(subsScopedStatuses_(ss, ctx, x.c), filters);
-  var rows = [["Name", "Sections", "Status", "Fee", "Paid", "Balance", "Due by", "Waiting to confirm", "Commitment"]];
+  var rows = [["Name", "Sections", "Status", "Fee", "Carried in", "Paid", "Balance", "Due by", "Waiting to confirm", "Commitment", "Paused since"]];
   list.forEach(function (s) {
-    rows.push([s.name, s.groups.join(", "), s.status, s.owes ? s.fee : "", s.paid, s.owes ? s.balance : "", s.dueDate,
-               s.pendingAmount || "", s.commitment ? subsKsh_(s.commitment.amount) + " by " + s.commitment.payBy : ""]);
+    rows.push([s.name, s.groups.join(", "), s.status + (s.paused ? " (paused)" : ""), s.owes ? s.fee : "", s.arrears || "", s.paid,
+               (s.owes || s.balance > 0) ? s.balance : "", s.dueDate,
+               s.pendingAmount || "", s.commitment ? subsKsh_(s.commitment.amount) + " by " + s.commitment.payBy : "",
+               s.paused ? (s.pausedOn || "yes") : ""]);
   });
   var bits = [];
   if (x.c.scope === "section") bits.push(x.c.section);
@@ -12145,4 +12269,309 @@ function removeTreasurer(email) {
   });
   logActivity_("Removed Treasurer", removed.name, "");
   return { success: true, treasurers: list };
+}
+
+// =======================================================
+//  STAGE 2 - past the deadline: warn, pause, come back
+// =======================================================
+/**
+ * A member's own Send Money message must be dated in this chorale year, unless they
+ * still owe part of a balance carried from last year (then a payment made last year
+ * is fine). Payments clear the carried balance first, so once it's covered the rule
+ * applies again.
+ */
+function subsCheckPaymentDate_(ctx, st, p) {
+  if (p.date > ctx.today) throw new Error("That message is dated in the future.");
+  var carriedLeft = subsCents_(st.arrears) - subsCents_(st.paid);
+  if (ctx.year.startsOn && p.date < ctx.year.startsOn && !(carriedLeft > 0)) {
+    throw new Error("That payment is dated " + niceDate_(p.date) + ", before the " + ctx.year.label + " year started on " +
+                    niceDate_(ctx.year.startsOn) + ", so it can't count towards this year's subscription. " +
+                    "If you think that's wrong, speak to the Treasurer.");
+  }
+}
+/**
+ * For a message dated before this year started: the code must not already be on last
+ * year's books. (Codes in the current sheet are checked by subsCheckCodeFree_.)
+ */
+function subsCheckCodeNotArchived_(code) {
+  var prev = null;
+  readYears_(getLiveSpreadsheet_()).forEach(function (y) {
+    if (y.status === "Archived" && y.archiveId && (!prev || y.startsOn > prev.startsOn)) prev = y;
+  });
+  if (!prev) return;
+  var used = false;
+  try {
+    var sh = SpreadsheetApp.openById(prev.archiveId).getSheetByName(SUBS_SHEET_);
+    if (!sh || sh.getLastRow() < 2) return;
+    var hm = headerIndexMap_(sh), data = sh.getDataRange().getValues();
+    if (hm["m-pesa code"] == null || hm["status"] == null) return;
+    for (var i = 1; i < data.length; i++) {
+      var st = String(data[i][hm["status"]]).trim();
+      if (String(data[i][hm["m-pesa code"]]).trim().toUpperCase() === code && (st === "Confirmed" || st === "Pending")) { used = true; break; }
+    }
+  } catch (e) {
+    try { Logger.log("subsCheckCodeNotArchived_: " + e); } catch (e2) {}
+    return;                      // an unreadable archive doesn't block the member; the Treasurer still checks the statement
+  }
+  if (used) throw new Error("That M-Pesa code was already recorded in " + prev.label + ".");
+}
+
+/** Lifts a pause for an unpaid subscription: straight back to Active, no probation. Returns true if it did. */
+function subsRestoreIfPaused_(ss, name, why) {
+  try {
+    if (getMemberDetailStatus_(ss, name) !== SUBS_PAUSED_STATUS_) return false;
+    setMembershipState_(ss, name, "Active", "Active", "");
+    subsLog_(ss, name, "Restored");
+    logActivity_("Membership restored (subscription)", name, why || "");
+    return true;
+  } catch (e) {
+    try { Logger.log("subsRestoreIfPaused_ " + name + ": " + e); } catch (e2) {}
+    return false;
+  }
+}
+
+/**
+ * TREASURER - pauses the memberships of members who are past their deadline with nothing
+ * paid and no live commitment (status Unpaid). The Treasurer picks who; nothing here is automatic.
+ * A paused member is off the register like someone on hiatus, can still sign in to pay or
+ * commit, and is emailed how to come back.
+ * Returns { success, paused: [names], skipped: [{ name, why }], emailed }.
+ */
+function pauseUnpaidMembers(names) {
+  return guardedCall_("pauseUnpaidMembers", pauseUnpaidMembersCore_, arguments);
+}
+function pauseUnpaidMembersCore_(names) {
+  var x = requireTreasurer_(), ss = getSpreadsheet_();
+  names = (names || []).map(function (n) { return String(n || "").trim(); }).filter(Boolean);
+  if (!names.length) throw new Error("Choose at least one member.");
+  var ctx = subsContext_(ss), byName = {};
+  readAllMembers_(ss).forEach(function (m) { byName[m.name] = m; });
+  var eo = { label: ctx.year.label, sigKey: getSignaturePerson_("treasurer") ? "treasurer" : "general" };
+  var me = String(x.a.email || "").toLowerCase();
+  var paused = [], skipped = [], emailed = 0;
+  names.forEach(function (n) {
+    var m = byName[n];
+    if (!m) { skipped.push({ name: n, why: "not on the Members sheet" }); return; }
+    var st = subsMemberStatus_(ctx, m);
+    if (st.paused) { skipped.push({ name: n, why: "already paused" }); return; }
+    if (st.status !== "Unpaid") { skipped.push({ name: n, why: "now " + st.status.toLowerCase() }); return; }
+    if (me && String(m.email || "").toLowerCase() === me) { skipped.push({ name: n, why: "that's you" }); return; }
+    setMembershipState_(ss, n, "Inactive", SUBS_PAUSED_STATUS_, ctx.today);
+    // The pause lives in Member Details. Without a row there it would look like a removal
+    // and never lift by itself, so put them back and say why.
+    if (getMemberDetailStatus_(ss, n) !== SUBS_PAUSED_STATUS_) {
+      setMembershipState_(ss, n, "Active", "", "");
+      skipped.push({ name: n, why: "no Member Details row to record the pause in" });
+      return;
+    }
+    subsLog_(ss, n, "Paused");
+    logActivity_("Paused membership (unpaid subscription)", n, subsKsh_(st.balance) + " outstanding");
+    paused.push(n);
+    var lines = ["Hi " + subsEsc_(m.name.split(" ")[0]) + ",",
+      "Your Chorale membership has been <b>paused</b> because your " + subsEsc_(ctx.year.label) + " subscription is unpaid. " +
+      "Balance: <b>" + subsKsh_(st.balance) + "</b>" + (st.dueDate ? " (it was due " + subsEsc_(niceDate_(st.dueDate)) + ")" : "") + ".",
+      "While it's paused you're off the attendance register, so rehearsals aren't counted for or against you and your points stay as they are.",
+      "To come back, sign in to the app and pay, pay part of it, or ask the Treasurer for a date to pay by. " +
+      "You're active again as soon as the Treasurer confirms - no probation."].concat(subsHowToPayLines_(ctx));
+    if (subsEmail_(m.email, "Your Chorale membership is paused", lines, eo)) emailed++;
+  });
+  if (!paused.length) {
+    throw new Error("Nobody was paused: " + skipped.map(function (k) { return k.name + " (" + k.why + ")"; }).join(", ") + ".");
+  }
+  return { success: true, paused: paused, skipped: skipped, emailed: emailed };
+}
+
+/** TREASURER - lifts a pause by hand (a mistake, or an arrangement made outside the app). */
+function restorePausedMember(name) {
+  requireTreasurer_();
+  var ss = getSpreadsheet_();
+  name = String(name || "").trim();
+  if (getMemberDetailStatus_(ss, name) !== SUBS_PAUSED_STATUS_) throw new Error(name + " isn't paused for an unpaid subscription.");
+  if (!subsRestoreIfPaused_(ss, name, "by the Treasurer")) throw new Error("Couldn't bring " + name + " back. Try again.");
+  var m = null;
+  readAllMembers_(ss).forEach(function (y) { if (y.name === name) m = y; });
+  var ctx = subsContext_(ss), emailed = false;
+  if (m && m.email) {
+    emailed = subsEmail_(m.email, "Your Chorale membership is active again", [
+      "Hi " + subsEsc_(m.name.split(" ")[0]) + ",",
+      "The Treasurer has lifted the pause on your membership. " + SUBS_BACK_LINE_,
+      subsReceiptLine_(subsMemberStatus_(ctx, m), ctx.year.label)]);
+  }
+  return { success: true, emailed: emailed };
+}
+
+/**
+ * DAILY (from dailyTasks_). Three small jobs:
+ *   1. The one automatic warning: the day before a member's deadline (or the pay-by date of
+ *      their approved commitment), if nothing would stop them becoming Unpaid. Sent once.
+ *      Anyone that run didn't reach (it stopped early, or the email failed) gets it on the
+ *      day itself instead, worded "today".
+ *   2. Tells the Treasurer, once per member, who has just gone past their deadline.
+ *   3. Safety net: a paused member whose subscription is already sorted is brought back.
+ * Stops early rather than risk the rest of the daily job.
+ */
+function subsDailyTasks_(ss) {
+  var ctx = subsContext_(ss), t0 = new Date().getTime();
+  if (!ctx.fee && !ctx.rows.length) return { warned: 0, flagged: 0, restored: 0 };
+  var tomorrow = subsAddDays_(ctx.today, 1);
+  var eo = { label: ctx.year.label, sigKey: getSignaturePerson_("treasurer") ? "treasurer" : "general" };
+  var warned = 0, restored = 0, newly = [];
+  var members = readAllMembers_(ss);
+  for (var i = 0; i < members.length; i++) {
+    if (new Date().getTime() - t0 > 150000) { Logger.log("subsDailyTasks_: stopped early at " + i + " of " + members.length); break; }
+    var m = members[i], st = subsMemberStatus_(ctx, m);
+    if (st.paused) {
+      if (st.status === "Paid" || st.status === "Part paid" || st.status === "Committed") { if (subsRestoreIfPaused_(ss, m.name, "subscription already sorted")) restored++; }
+      continue;
+    }
+    if (!st.owes) continue;
+    var committed = st.status === "Committed";
+    var due = committed ? st.commitment.payBy : (st.status === "Due" ? st.dueDate : "");
+    if (due && (due === tomorrow || due === ctx.today) && m.email) {
+      var key = "Warning sent (due " + due + ")";
+      if (!(ctx.log.warned[m.name] || {})[key]) {
+        var when = due === tomorrow ? "tomorrow" : "today";
+        var lines = ["Hi " + subsEsc_(m.name.split(" ")[0]) + ",",
+          committed
+            ? "You committed to pay <b>" + subsKsh_(st.commitment.amount) + "</b> towards your " + subsEsc_(ctx.year.label) + " Chorale subscription by <b>" + when + ", " + subsEsc_(niceDate_(due)) + "</b>."
+            : "Your " + subsEsc_(ctx.year.label) + " Chorale subscription of <b>" + subsKsh_(st.balance) + "</b> is due <b>" + when + ", " + subsEsc_(niceDate_(due)) + "</b>, and nothing has been recorded for you yet.",
+          "After that it shows as unpaid, and the Treasurer may pause your membership until it's sorted.",
+          committed ? "Paying any part of it before then keeps you in good standing."
+                    : "Paying in full, paying part of it, or agreeing a date with the Treasurer (\"Commit to pay\" in the app) all keep you in good standing."]
+          .concat(subsHowToPayLines_(ctx));
+        if (subsEmail_(m.email, "Your Chorale subscription is due " + when, lines, eo)) { subsLog_(ss, m.name, key); warned++; }
+      }
+    }
+    if (st.status === "Unpaid") {
+      var why = (st.commitment && st.commitment.lapsed) ? st.commitment.payBy : st.dueDate;
+      var fkey = "Flagged unpaid (due " + why + ")";
+      if (!(ctx.log.flagged[m.name] || {})[fkey]) newly.push({ st: st, key: fkey });
+    }
+  }
+  var flagged = 0;
+  var to = ctx.settings.treasurers.map(function (t) { return t.email; }).filter(Boolean);
+  if (newly.length && to.length) {
+    var rows = newly.map(function (n) {
+      return subsEsc_(n.st.name) + " - " + subsKsh_(n.st.balance) +
+             ((n.st.commitment && n.st.commitment.lapsed) ? " (commitment for " + subsEsc_(niceDate_(n.st.commitment.payBy)) + " lapsed)" : "");
+    });
+    var body = [newly.length + " member" + (newly.length === 1 ? " is" : "s are") + " now past the deadline with nothing paid:",
+                rows.join("<br>"),
+                "Open Subscriptions in the app and go to Unpaid to pause their memberships, or send a reminder first. Nothing is paused unless you choose it."];
+    if (subsEmail_(to.join(","), newly.length + " subscription" + (newly.length === 1 ? "" : "s") + " past the deadline", body, eo)) {
+      newly.forEach(function (n) { subsLog_(ss, n.st.name, n.key); flagged++; });
+    }
+  }
+  return { warned: warned, flagged: flagged, restored: restored };
+}
+/** EDITOR - runs the daily subscriptions step now and logs what it did. Sends real emails. */
+function runSubscriptionsDailyNow() {
+  requireMaintainer_(true);
+  var r = subsDailyTasks_(getLiveSpreadsheet_());
+  Logger.log("Subscriptions daily step: " + JSON.stringify(r));
+  return r;
+}
+
+// =======================================================
+//  STAGE 3 - the year rollover
+// =======================================================
+/**
+ * What the rollover would carry into the new year, as things stand: every member's
+ * unpaid balance (this year's fee they still owe, plus anything carried in earlier).
+ * Read-only. Returns { carried: [{ name, amount }], total, pendingPayments, pendingCommitments } or null.
+ */
+function subsPlanCarry_(ss, S) {
+  try {
+    var cur = getCurrentYear_(ss);
+    var ctx = subsContextFor_(ss, { label: cur.label, startsOn: cur.startsOn, endsOn: S }, S);
+    var carried = [], totalC = 0;
+    readAllMembers_(ss).forEach(function (m) {
+      var st = subsMemberStatus_(ctx, m);
+      if (st.balance > 0) { carried.push({ name: m.name, amount: st.balance }); totalC += subsCents_(st.balance); }
+    });
+    return { carried: carried, total: totalC / 100,
+             pendingPayments: ctx.rows.filter(function (r) { return r.type === "Payment" && r.status === "Pending"; }).length,
+             pendingCommitments: ctx.rows.filter(function (r) { return r.type === "Commitment" && r.status === "Pending"; }).length,
+             paused: Object.keys(ctx.log.paused).map(function (n) { return { name: n, on: ctx.log.paused[n] }; }) };
+  } catch (e) {
+    try { Logger.log("subsPlanCarry_: " + e); } catch (e2) {}
+    return null;
+  }
+}
+/**
+ * The archive's copy: payments still waiting for the Treasurer move to the new year, so
+ * they leave the archive; commitment requests never decided close with the year.
+ */
+function subsTidyArchive_(archive, oldLabel) {
+  var sh = archive.getSheetByName(SUBS_SHEET_);
+  if (!sh || sh.getLastRow() < 2) return;
+  var hm = headerIndexMap_(sh), data = sh.getDataRange().getValues(), del = [];
+  if (hm["year"] == null || hm["type"] == null || hm["status"] == null) return;
+  for (var i = 1; i < data.length; i++) {
+    var type = String(data[i][hm["type"]]).trim(), status = String(data[i][hm["status"]]).trim();
+    if (String(data[i][hm["year"]]).trim() !== oldLabel || (type === "Payment" && status === "Pending")) { del.push(i + 1); continue; }
+    if (type === "Commitment" && status === "Pending") {
+      sh.getRange(i + 1, hm["status"] + 1).setValue("Withdrawn");
+      if (hm["reason"] != null) sh.getRange(i + 1, hm["reason"] + 1).setValue("The year ended before it was decided");
+    }
+  }
+  deleteRowsInRuns_(sh, del);
+}
+/**
+ * The live file: each unpaid balance becomes one "Arrears" row in the new year (payments
+ * clear it before the new fee), payments still waiting move into the new year, and the old
+ * year's rows leave - the archive holds them. Each sheet is rewritten in one go.
+ * Returns { carried, total, movedPending, closedCommitments }.
+ */
+function subsRollover_(ss, oldLabel, newLabel, S) {
+  var plan = subsPlanCarry_(ss, S);          // BEFORE anything changes
+  if (!plan) throw new Error("the balances couldn't be worked out");
+  var out = { carried: plan.carried.length, total: plan.total, movedPending: 0, closedCommitments: plan.pendingCommitments };
+  var sh = ss.getSheetByName(SUBS_SHEET_);
+  if (!sh && !plan.carried.length) return out;
+  sh = ensureSubsSheet_(ss);
+  var hm = headerIndexMap_(sh), width = Math.max(sh.getLastColumn(), SUBS_HEADERS_.length), keep = [];
+  if (sh.getLastRow() > 1) {
+    var data = sh.getRange(2, 1, sh.getLastRow() - 1, width).getValues();
+    data.forEach(function (r) {
+      if (!String(r[hm["id"]] || "").trim()) return;
+      if (String(r[hm["year"]]).trim() !== oldLabel) { keep.push(r); return; }
+      if (String(r[hm["type"]]).trim() === "Payment" && String(r[hm["status"]]).trim() === "Pending") {
+        r[hm["year"]] = newLabel; keep.push(r); out.movedPending++;
+      }
+    });
+  }
+  var now = subsNow_();
+  plan.carried.forEach(function (c, i) {
+    var r = [];
+    for (var k = 0; k < width; k++) r.push("");
+    function set(h, v) { if (hm[h] != null) r[hm[h]] = v; }
+    set("id", "sub_" + new Date().getTime() + "_a" + i); set("year", newLabel); set("type", "Arrears"); set("member", c.name);
+    set("amount", c.amount); set("status", "Carried"); set("note", "Unpaid balance from " + oldLabel);
+    set("submitted at", now); set("submitted by", "rollover"); set("source", "Rollover");
+    keep.push(r);
+  });
+  // Write first, then trim what's left below: an interrupted run can't leave the sheet empty.
+  var had = sh.getLastRow() - 1;
+  if (keep.length) sh.getRange(2, 1, keep.length, width).setValues(keep);
+  if (had > keep.length) sh.getRange(2 + keep.length, 1, had - keep.length, width).clearContent();
+
+  // The log: last year's rows leave; anyone still paused keeps their "Paused" row in the new year.
+  var esh = ss.getSheetByName(SUBS_EVENTS_SHEET_);
+  if (esh && esh.getLastRow() > 1) {
+    var ew = Math.max(esh.getLastColumn(), SUBS_EVENT_HEADERS_.length);
+    var ekeep = esh.getRange(2, 1, esh.getLastRow() - 1, ew).getValues().filter(function (r) { return String(r[0]).trim() && String(r[0]).trim() !== oldLabel; });
+    var details = {};
+    plan.paused.forEach(function (p) { details[p.name] = p.on; });
+    Object.keys(details).forEach(function (n) {
+      if (getMemberDetailStatus_(ss, n) !== SUBS_PAUSED_STATUS_) return;
+      var r = [newLabel, n, "Paused", details[n], "", "", new Date()];
+      while (r.length < ew) r.push("");
+      ekeep.push(r);
+    });
+    var ehad = esh.getLastRow() - 1;
+    if (ekeep.length) esh.getRange(2, 1, ekeep.length, ew).setValues(ekeep);
+    if (ehad > ekeep.length) esh.getRange(2 + ekeep.length, 1, ehad - ekeep.length, ew).clearContent();
+  }
+  return out;
 }

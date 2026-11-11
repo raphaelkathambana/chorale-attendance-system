@@ -2328,6 +2328,7 @@ body.year-archived #dashRangeSeg [data-range="month"] { display: none !important
 .subs-person:first-of-type { border-top: none; padding-top: 0; }
 .subs-person .nm { font-size: 13px; font-weight: 600; color: var(--ink); }
 .subs-person .since { font-size: 11px; color: var(--ink-500); margin-top: 2px; }
+.subs-person .btn-export { flex-shrink: 0; white-space: nowrap; }
 .subs-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
 .subs-filters input[type="text"] { flex: 1 1 200px; width: auto; min-width: 0; }
 .subs-filters select { width: auto; flex: 0 0 auto; }
@@ -2422,12 +2423,36 @@ body.year-archived #dashRangeSeg [data-range="month"] { display: none !important
 .overlay.is-busy .dialog { cursor: progress; }
 .overlay.is-busy textarea:disabled, .overlay.is-busy input:disabled { opacity: .6; }
 .subs-nudge { animation: subs-in .25s ease both; }
+/* Reading a pasted message, and a message that can't be used (11 Nov: made hard to miss) */
+.subs-reading { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: var(--gold-100); border: 1px solid var(--gold-500); animation: subs-in .2s ease both; }
+.subs-reading .subs-spin { width: 20px; height: 20px; border-width: 3px; border-color: var(--gold-300); border-top-color: var(--gold-700); }
+.subs-reading b { display: block; font-size: 14px; color: var(--ink); }
+.subs-reading .s { display: block; font-size: 12px; line-height: 1.45; color: var(--ink-600); margin-top: 2px; }
+.subs-readerr { margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: var(--crimson-100); border: 1px solid var(--crimson-500); font-size: 12.5px; line-height: 1.5; color: var(--crimson-600); animation: subs-in .2s ease both; }
+.subs-readerr b { display: block; font-size: 13px; margin-bottom: 2px; }
+.subs-sendhint { margin-top: 10px; text-align: right; font-size: 11.5px; color: var(--ink-500); min-height: 16px; }
+/* Stage 2: the Treasurer's Unpaid view, and the paused sign-in screen */
+.subs-pick { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--paper-200); cursor: pointer; }
+.subs-pick.is-all { border-top: none; padding-top: 0; }
+.subs-pick input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--ink); cursor: pointer; }
+.subs-pick .who { flex: 1; min-width: 0; }
+.subs-pick .who b { display: block; font-size: 13px; font-weight: 600; color: var(--ink); }
+.subs-pick .who span { display: block; font-size: 11px; line-height: 1.45; color: var(--ink-500); margin-top: 2px; }
+.subs-pick .amt { font-family: var(--f-mono); font-size: 12.5px; font-weight: 600; color: var(--crimson-600); white-space: nowrap; }
+.subs-tab .sm { display: none; }
+.subs-tab .n.is-bad { background: var(--crimson-fill); }
+@media (max-width: 600px) { .subs-tab { flex-basis: 22%; } .subs-tab .lg { display: none; } .subs-tab .sm { display: inline; } }
+.rejoin-screen.is-unpaid .mark .rejoin-badge { background: var(--crimson-fill); }
+.rejoin-subs { text-align: left; margin-top: 22px; }
+.rejoin-subs .subs-card { margin-top: 0; }
+.rejoin-back { display: none; margin: 14px auto 0; padding: 12px 14px; border-radius: 12px; background: var(--present-bg); border: 1px solid var(--present-line); color: var(--present); font-size: 13px; line-height: 1.5; }
+.mstat-text .subs-link { font-size: inherit; }
 @keyframes subs-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @keyframes subs-pop { from { opacity: 0; transform: scale(.8); } to { opacity: 1; transform: none; } }
 @keyframes subs-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .subs-spin { animation-duration: 2s; }
-  .subs-sync.is-on, .subs-q-done, .subs-done-mark, .subs-nudge, .subs-skel { animation: none; }
+  .subs-sync.is-on, .subs-q-done, .subs-done-mark, .subs-nudge, .subs-skel, .subs-reading, .subs-readerr { animation: none; }
   .subs-q.is-leaving { transition: none; }
 }
 </style>
@@ -2522,6 +2547,16 @@ body.year-archived #dashRangeSeg [data-range="month"] { display: none !important
         <a class="btn btn-primary btn-block" id="rejoinAdminMail" href="#" target="_blank" rel="noopener" style="margin-top:14px;text-decoration:none">Email an admin</a>
         <div class="rejoin-mail-alt">Prefer another mail app? <a id="rejoinAdminMailto" href="#">Use your default instead</a>.</div>
       </div>
+    </div>
+
+    <!-- Paused for an unpaid subscription (subrole "unpaid", Scripts §14): the member's own
+         Subscription card with pay and commit. Lifts by itself once the Treasurer confirms. -->
+    <div id="rejoinUnpaidState" style="display:none">
+      <div class="rejoin-subs" id="pausedSubsCard"></div>
+      <div class="rejoin-back" id="pausedBackNote"></div>
+      <p class="rejoin-note">Had the Treasurer’s confirmation email? Check whether the pause has lifted.</p>
+      <button class="btn btn-secondary btn-block" style="margin-top:10px" onclick="pausedCheckAgain(this)">Check again</button>
+      <p class="rejoin-note">While it’s paused you’re off the register, so rehearsals aren’t counted for or against you, and your points stay as they are.</p>
     </div>
 
     <div class="email-pill">
