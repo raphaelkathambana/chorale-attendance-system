@@ -266,9 +266,68 @@ function getMemberDetailStatus_(ss, memberName) {
   if (msIdx == null) return "";
   var data = sheet.getDataRange().getValues();
   for (var i = 1; i < data.length; i++) {
-    if (data[i][0].toString().trim() === memberName) return data[i][msIdx].toString().trim();
+    if (data[i][0].toString().trim() === memberName) return canonDetailStatus_(data[i][msIdx]);
   }
   return "";
+}
+
+// ---------- Membership status words ----------
+// Both status columns are sometimes edited by hand, so one state turns up as "On Hiatus",
+// "on hiatus", "Hiatus " or "Removed". Every reader goes through these two functions, so
+// the app sees one spelling; getMembershipIssues() lists the cells worth tidying.
+var MEMBER_DETAIL_STATUS_ALIASES_ = {
+  "active": "Active", "rejoining": "Rejoining",
+  "on hiatus": "On Hiatus", "hiatus": "On Hiatus", "on-hiatus": "On Hiatus", "onhiatus": "On Hiatus",
+  "left": "Left", "removed": "Left", "inactive": "Left",
+  "alumnus": "Alumnus", "alumna": "Alumnus", "alumni": "Alumnus",
+  "memorial": "Memorial",
+  "unpaid subscription": "Unpaid Subscription"
+};
+function canonDetailStatus_(s) {
+  var raw = String(s == null ? "" : s).trim();
+  return MEMBER_DETAIL_STATUS_ALIASES_[raw.replace(/\s+/g, " ").toLowerCase()] || raw;
+}
+// Members.Status is Active | Rejoining | Inactive. A word that means "not here" keeps a
+// member off the register whatever it was typed as; blank stays active (new rows).
+var MEMBERS_STATUS_INACTIVE_WORDS_ = ["inactive", "left", "removed", "on hiatus", "hiatus", "on-hiatus",
+  "alumnus", "alumna", "alumni", "memorial", "unpaid subscription"];
+function canonMembersStatus_(s) {
+  var raw = String(s == null ? "" : s).trim(), k = raw.replace(/\s+/g, " ").toLowerCase();
+  if (k === "active") return "Active";
+  if (k === "rejoining") return "Rejoining";
+  if (MEMBERS_STATUS_INACTIVE_WORDS_.indexOf(k) !== -1) return "Inactive";
+  return raw;
+}
+/** Member Details status for everyone in one read: { name: { raw, canon, row } }. */
+function readDetailStatusMap_(ss) {
+  var out = {}, sheet = ss.getSheetByName(MEMBER_DETAILS_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) return out;
+  var msIdx = headerIndexMap_(sheet)["member status"];
+  if (msIdx == null) return out;
+  var data = sheet.getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    var nm = String(data[i][0] || "").trim();
+    if (!nm || out[nm]) continue;
+    var raw = String(data[i][msIdx] == null ? "" : data[i][msIdx]).trim();
+    out[nm] = { raw: raw, canon: canonDetailStatus_(raw), row: i + 1 };
+  }
+  return out;
+}
+/**
+ * Where a member stands, read from both sheets:
+ *   active | rejoining | hiatus | unpaid | failedProbation | removed | unclear
+ * "unclear": the Members sheet says inactive but Member Details still says Active or
+ * Rejoining. That's a hand edit of one sheet; nothing says whether it was meant as a
+ * hiatus or a removal, so an admin picks (getMembershipIssues / Edit Profile).
+ */
+function membershipStateOf_(m, detail) {
+  detail = canonDetailStatus_(detail);
+  if (m.active) return (detail === "Rejoining" || m.status === "Rejoining") ? "rejoining" : "active";
+  if (detail === "On Hiatus") return "hiatus";
+  if (detail === SUBS_PAUSED_STATUS_) return "unpaid";
+  if (m.probationFailed) return "failedProbation";
+  if (detail === "Active" || detail === "Rejoining") return "unclear";
+  return "removed";
 }
 
 function getAccess_(ss, emailOverride) {
@@ -885,6 +944,7 @@ function readAllMembers_(ss) {
     var roles = {};
     for (var r = 0; r < mgs.length; r++) { roles[mgs[r]] = rim[mgs[r]] !== undefined ? (data[i][rim[mgs[r]]].toString().trim() || "Other") : "Other"; }
     var st = si !== -1 ? data[i][si].toString().trim() : "";
+    var stCanon = canonMembersStatus_(st);
     // Probation: "Yes" = active, "Passed" = completed, "Failed" = failed, blank = never
     var probVal = pri !== -1 ? data[i][pri].toString().trim() : "";
     var probLower = probVal.toLowerCase();
@@ -902,7 +962,8 @@ function readAllMembers_(ss) {
     var probAcked = pai !== -1 ? data[i][pai].toString().trim().toLowerCase() === "yes" : false;
     var profPhotoRaw = pphi !== -1 ? data[i][pphi].toString().trim() : "";
     members.push({ name: name, email: ei!==-1?data[i][ei].toString().trim():"", phone: pi!==-1?data[i][pi].toString().trim():"",
-      admNo: ai!==-1?data[i][ai].toString().trim():"", groups: mgs, roles: roles, active: st.toLowerCase() !== "inactive",
+      admNo: ai!==-1?data[i][ai].toString().trim():"", groups: mgs, roles: roles, active: stCanon !== "Inactive",
+      status: stCanon, statusRaw: st,
       probation: probActive, probationPassed: probPassed, probationFailed: probFailed,
       probationStart: probStart, probationEnd: probEnd, probationPenalty: probPenalty, probationAcknowledged: probAcked,
       profilePhotoRaw: profPhotoRaw, rowIndex: i + 1 });
@@ -2746,7 +2807,7 @@ function syncConsecutiveAuOffenses_(ss) {
         try {
           setMembershipState_(ss, name, "Inactive", "Left", dates[dates.length - 1]);
           sendRemovalNotice_(ss, mem);
-          logActivity_("Removed member (3 unexcused absences)", name, "Last session " + dates[dates.length - 1]);
+          logActivity_(AU_REMOVAL_LOG_ACTION_, name, "Last session " + dates[dates.length - 1]);
           removed++;
         } catch (e) { Logger.log("removal failed for " + name + ": " + e); }
       }
@@ -4017,7 +4078,7 @@ function getGroupDashboard(opts) {
     var dd = mdSheet.getDataRange().getValues();
     for (var r2 = 1; r2 < dd.length; r2++) {
       detailMap[dd[r2][0].toString().trim()] = {
-        status: dmap["member status"] != null ? dd[r2][dmap["member status"]].toString().trim() : "",
+        status: dmap["member status"] != null ? canonDetailStatus_(dd[r2][dmap["member status"]]) : "",
         completedAt: dmap["completed at"] != null ? formatSheetDate_(dd[r2][dmap["completed at"]]) : ""
       };
     }
@@ -4630,7 +4691,7 @@ function readMembersWithDetails_(ss) {
         nationality: val("nationality"),
         residence: val("residence"),
         phoneNumber: val("phone number"),
-        memberStatus: val("member status")
+        memberStatus: canonDetailStatus_(val("member status"))
       };
     }
   }
@@ -4677,7 +4738,7 @@ function getMemberFilterOptions() {
     faculties: Object.keys(faculties).sort(),
     yearsOfStudy: Object.keys(years).sort(),
     probationStatuses: ["On probation", "Passed", "Failed", "Not on probation"],
-    memberStatuses: ["Active", "Rejoining", "On Hiatus", "Left", "Alumnus", "Memorial"]
+    memberStatuses: ["Active", "Rejoining", "On Hiatus", "Unpaid Subscription", "Left", "Alumnus", "Memorial"]
   };
 }
 
@@ -4827,9 +4888,13 @@ function getMemberList() {
   all = all.filter(inScope);
   all.sort(function(a,b){return a.name.localeCompare(b.name);});
   var att = memberAttendanceTotals_(ss);
+  var details = readDetailStatusMap_(ss);
   return all.map(function(m){
     var a = att[m.name] || { attended: 0, total: 0 };
+    var dStat = details[m.name] ? details[m.name].canon : "";
     return{name:m.name,email:m.email,phone:m.phone,admNo:m.admNo,groups:m.groups,roles:m.roles,active:m.active,
+    // Membership state, so the roster shows a hiatus as a hiatus and offers the right way back.
+    status:m.status, detailStatus:dStat, membershipState:membershipStateOf_(m, dStat),
     probation:m.probation,probationPassed:m.probationPassed,probationFailed:m.probationFailed,probationStart:m.probationStart,probationEnd:m.probationEnd,
     profilePhoto:driveAvatarDataUri_(m.profilePhotoRaw),
     // Same rule as getMemberHistory(): Present + Late Excused + Late Unexcused over every
@@ -4918,7 +4983,8 @@ function readMemberDetails_(ss, member) {
         nationalIdNumber: dd[r][16].toString(),
         gender: g != null ? dd[r][g].toString() : "",
         yearOfStudy: y != null ? dd[r][y].toString() : "",
-        memberStatus: dmap["member status"] != null ? dd[r][dmap["member status"]].toString() : ""
+        memberStatus: dmap["member status"] != null ? canonDetailStatus_(dd[r][dmap["member status"]]) : "",
+        memberStatusRaw: dmap["member status"] != null ? dd[r][dmap["member status"]].toString().trim() : ""
       };
     }
   }
@@ -4943,24 +5009,22 @@ function getMemberForEdit(memberName) {
   // the UI to miss and default everyone to the removal/probation flow. The backend
   // now states the state AND which actions are valid, so the UI never has to infer.
   var detailStatus = (details && details.memberStatus) ? details.memberStatus : "";
-  var mState, actions;
-  if (member.active) {
-    mState = (detailStatus === "Rejoining") ? "rejoining" : "active";
-    actions = ["setHiatus", "remove"];
-  } else if (detailStatus === "On Hiatus") {
-    mState = "hiatus";
-    actions = ["reactivateFromHiatus"];          // NEVER probation — they only paused
-  } else if (detailStatus === SUBS_PAUSED_STATUS_) {
-    mState = "unpaid";                           // the Treasurer's pause: no admin action here,
-    actions = [];                                // it lifts itself when the subscription is sorted
-  } else {
-    mState = member.probationFailed ? "failedProbation" : "removed";
-    actions = ["reinstateProbation", "reinstateActive"];
-  }
+  var mState = membershipStateOf_(member, detailStatus), actions;
+  if (mState === "active" || mState === "rejoining") actions = ["setHiatus", "remove"];
+  else if (mState === "hiatus") actions = ["reactivateFromHiatus"];   // NEVER probation - they only paused
+  else if (mState === "unpaid") actions = [];      // the Treasurer's pause lifts itself when the subscription is sorted
+  else if (mState === "unclear") actions = [];     // the sheets disagree: settle it first (tidy, below)
+  else actions = ["reinstateProbation", "reinstateActive"];
+  // The two sheets disagree, or a status is spelled oddly: the same choices as the
+  // Requests tab's "records to tidy" (resolveMembershipIssue).
+  var tidy = null;
+  membershipIssues_(ss).forEach(function (i) {
+    if (i.name === member.name) tidy = { kind: i.kind, message: i.message, choices: i.choices };
+  });
 
   return {
-    membership: { state: mState, detailStatus: detailStatus,
-                  active: !!member.active, availableActions: actions },
+    membership: { state: mState, detailStatus: detailStatus, detailRaw: (details && details.memberStatusRaw) || "",
+                  membersStatus: member.statusRaw || "", active: !!member.active, availableActions: actions, tidy: tidy },
     name: member.name, email: member.email, phone: member.phone,
     admNo: member.admNo, groups: member.groups, roles: member.roles,
     choirPart: (member.roles && member.roles["Choir"]) || "",
@@ -8207,7 +8271,8 @@ function getMyProfile() {
   return {
     name: member.name, email: member.email, phone: member.phone,
     admNo: member.admNo, groups: member.groups, roles: member.roles,
-    profilePhoto: driveAvatarDataUri_(profilePhoto), details: details
+    profilePhoto: driveAvatarDataUri_(profilePhoto), details: details,
+    membership: myMembershipInfo_(ss, member)
   };
 }
 
@@ -8762,11 +8827,28 @@ function approveRejoin(rowIndex, memberName) {
   var ss = getSpreadsheet_();
   var sheet = ss.getSheetByName(APOLOGIES_SHEET);
   if (!sheet) throw new Error("Requests sheet not found.");
+  // A record the two sheets disagree on (inactive in Members, Active in Member Details)
+  // may be a hiatus entered by hand. Settle it first, so nobody lands on probation by mistake.
+  var rjMember = null;
+  readAllMembers_(ss).forEach(function (x) { if (x.name === memberName) rjMember = x; });
+  if (rjMember && membershipStateOf_(rjMember, getMemberDetailStatus_(ss, memberName)) === "unclear") {
+    throw new Error(memberName + "\u2019s record is unclear: the Members sheet says Inactive but Member Details doesn\u2019t. " +
+                    "Settle it under \u201cMembership records to tidy\u201d first: if they were on a break, mark them on hiatus and they come back with no probation.");
+  }
+  // Backstop, as in adminReinstateMember: someone on hiatus never lost standing, so a
+  // request to come back returns them straight to Active, never to probation.
+  if (getMemberDetailStatus_(ss, memberName) === "On Hiatus") {
+    reinstateMemberActive_(ss, memberName);
+    sheet.getRange(rowIndex, 9).setValue("Approved");
+    sheet.getRange(rowIndex, 11).setValue("Approved — back from hiatus, no probation");
+    logActivity_("Reactivated from hiatus", memberName, "Rejoin request approved - no probation");
+    return { success: true, name: memberName, mode: "active", wasHiatus: true };
+  }
   reinstateMemberToProbation_(ss, memberName);
   sheet.getRange(rowIndex, 9).setValue("Approved");
   sheet.getRange(rowIndex, 11).setValue("Approved — re-entry probation started");
   logActivity_("Approved rejoin", memberName, "Re-entry probation started");
-  return { success: true, name: memberName };
+  return { success: true, name: memberName, mode: "probation" };
 }
 
 /** ADMIN — reinstate a member directly, without a request. */
@@ -8838,7 +8920,7 @@ function adminSetMemberInactive_(memberName, reason) {
   requireManagement_();
   var ss = getSpreadsheet_();
   setMembershipState_(ss, memberName, "Inactive", "Left", todayStr_());
-  logActivity_("Set member inactive", memberName, "");
+  logActivity_("Set member inactive", memberName, reason ? "Reason: " + reason : "");
   return { success: true, name: memberName };
 }
 function adminSetMemberInactive(memberName, reason) { return adminSetMemberInactive_(memberName, reason); }
@@ -8853,6 +8935,7 @@ function adminSetMemberOnHiatus(memberName, reason) {
   requireManagement_();
   var ss = getSpreadsheet_();
   setMembershipState_(ss, memberName, "Inactive", "On Hiatus", todayStr_());
+  logActivity_("Set member on hiatus", memberName, reason ? "Reason: " + reason : "");
   return { success: true, name: memberName };
 }
 
@@ -8869,6 +8952,7 @@ function adminReactivateFromHiatus(memberName) {
     throw new Error("This member is not on hiatus (status: " + detail + "). Use Reinstate instead.");
   }
   reinstateMemberActive_(ss, memberName);  // clears probation flags, sets Active/Active
+  logActivity_("Reactivated from hiatus", memberName, "No probation");
   return { success: true, name: memberName };
 }
 
@@ -9352,6 +9436,11 @@ function submitApologyCore_(dateStr, apologyType, reason, sessionTime, sessionLa
   var member = findMemberByEmail_(ss, email.toLowerCase());
   // Accounts with no roster entry (e.g. the Super Admin) have nothing to apologise for.
   if (!member) throw new Error("This account has no membership record, so it can't submit apologies.");
+  // An apology is notice for a session still to come. After a session's deadline on the
+  // day itself, the emergency route is the way (submitEmergencyApology).
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || "")) && dateStr < todayStr_()) {
+    throw new Error("That date has already passed - pick today or a later one.");
+  }
 
   var sheet = ensureApologiesSheet_(ss);
   // One apology per session. The lock stops two quick submissions of different
@@ -9564,6 +9653,7 @@ function getMyApologies() {
       status: data[i][8].toString(),
       endDate: (!isReq && col9) ? formatSheetDate_(data[i][9]) : "",
       rawEndDate: col9,
+      returnBy: rType === "Hiatus Request" ? membershipRequestReturnBy_(col9) : "",
       reviewNote: data[i][10] ? data[i][10].toString() : ""
     });
   }
@@ -9655,8 +9745,16 @@ function getApologyQueue() {
       // For apologies, it's a genuine long-term end date — parse it.
       endDate: (!isReq && col9) ? formatSheetDate_(data[i][9]) : "",
       rawEndDate: col9,
+      returnBy: rType === "Hiatus Request" ? membershipRequestReturnBy_(col9) : "",
       reviewNote: data[i][10] ? data[i][10].toString() : ""
     });
+  }
+  // Rejoin requests: where the member stands now. "unclear" (the sheets disagree) needs
+  // settling before approval; "hiatus" comes back with no probation.
+  if (result.some(function (a) { return a.type === "Rejoin Request" && a.status === "Pending"; })) {
+    var rjDetails = readDetailStatusMap_(ss), rjStates = {};
+    readAllMembers_(ss).forEach(function (m) { rjStates[m.name] = membershipStateOf_(m, rjDetails[m.name] ? rjDetails[m.name].canon : ""); });
+    result.forEach(function (a) { if (a.type === "Rejoin Request") a.memberState = rjStates[a.name] || ""; });
   }
   // Enrich Course Details rows with the requester's CURRENT academic details, so the
   // admin sees a before -> after preview parallel to Name Change (which uses the row's
@@ -9882,11 +9980,15 @@ function getReinstatementFlags() {
     byMember[n][ds] = bestStatus_(byMember[n][ds], ad[i][4].toString());
   }
   var out = [];
+  var details = readDetailStatusMap_(ss), moves = latestMembershipMoves_(ss);
   readAllMembers_(ss).forEach(function (m) {
     if (m.active) return;
-    var detail = getMemberDetailStatus_(ss, m.name);
-    if (detail === "On Hiatus" || detail === "Alumnus" || detail === "Memorial") return;
-    if (m.probationFailed) return;              // removed for probation, not absences
+    var detail = details[m.name] ? details[m.name].canon : "";
+    if (detail === "Alumnus" || detail === "Memorial") return;
+    if (membershipStateOf_(m, detail) !== "removed") return;   // hiatus, unpaid, failed probation, unclear
+    // Only removals made by the 3-AU rule. Members set inactive by hand in the sheets, or
+    // by an admin, or already reviewed ("Keep removed"), have nothing to undo here.
+    if (moves[m.name] !== AU_REMOVAL_LOG_ACTION_) return;
     var dates = Object.keys(byMember[m.name] || {}).sort();
     // No records in the live file (e.g. removed last year - the evidence is in the
     // archive now): nothing to judge, so no flag.
@@ -10006,6 +10108,13 @@ function rejectApology(rowIndex, note) {
     }
   }
 
+  var declinedMail = false;
+  if (isMembershipRequestType_(apologyType)) {
+    declinedMail = membershipRequestEmail_(String(data[2] || ""), memberName, apologyType, false, note);
+    logActivity_("Declined " + (apologyType === MEMBERSHIP_REQUEST_TYPES_.hiatus ? "hiatus" : "leave") + " request",
+                 memberName, note ? "Note: " + note : "");
+    return { success: true, newStatus: newStatus, cascaded: 0, emailed: declinedMail };
+  }
   logActivity_(newStatus === "Revoked" ? "Revoked apology" : "Rejected apology", memberName, apologyType + " for " + dateStr +
     (cascaded ? " - " + cascaded + " record(s) reverted" : "") + (note ? " | Note: " + note : ""));
   return { success: true, newStatus: newStatus, cascaded: cascaded };
@@ -11515,7 +11624,7 @@ function subsContextFor_(ss, year, today) {
   if (dsh && dsh.getLastRow() > 1) {
     var dm = headerIndexMap_(dsh), dd = dsh.getDataRange().getValues();
     if (dm["member status"] != null) {
-      for (var i = 1; i < dd.length; i++) details[String(dd[i][0]).trim()] = String(dd[i][dm["member status"]]).trim();
+      for (var i = 1; i < dd.length; i++) details[String(dd[i][0]).trim()] = canonDetailStatus_(dd[i][dm["member status"]]);
     }
   }
   return { year: year, settings: s, fee: Number(ys.fee) || 0, deadline: ys.deadline || "", today: today,
@@ -12574,4 +12683,336 @@ function subsRollover_(ss, oldLabel, newLabel, S) {
     if (ehad > ekeep.length) esh.getRange(2 + ekeep.length, 1, ehad - ekeep.length, ew).clearContent();
   }
   return out;
+}
+
+// =======================================================
+//  MEMBERSHIP RECORDS (18 Nov 2026)
+//  - The reinstatement board only lists removals made by the 3-AU rule.
+//  - Records edited by hand in one sheet only ("Inactive" in Members, "Active" in
+//    Member Details...) are listed for a full admin to settle in the app.
+//  - Members ask for a hiatus, or to leave, from their profile; an admin approves.
+// =======================================================
+var AU_REMOVAL_LOG_ACTION_ = "Removed member (3 unexcused absences)";
+var KEPT_REMOVED_LOG_ACTION_ = "Kept removed after review";
+// Activity-log actions that change where a member stands. The newest one for a member
+// says how they came to be where they are (latestMembershipMoves_).
+var MEMBERSHIP_LOG_ACTIONS_ = [AU_REMOVAL_LOG_ACTION_, KEPT_REMOVED_LOG_ACTION_, "Set member inactive",
+  "Set member on hiatus", "Reactivated from hiatus", "Reinstated member", "Approved rejoin",
+  "Tidied membership record", "Approved hiatus request", "Approved leave request"];
+
+/** { name: newest membership action in the Activity Log }. Rows are appended in time order. */
+function latestMembershipMoves_(ss) {
+  var out = {}, sh = ss.getSheetByName(ACTIVITY_SHEET);
+  if (!sh || sh.getLastRow() < 2) return out;
+  var rows = sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues();
+  for (var i = 0; i < rows.length; i++) {
+    var action = String(rows[i][2] || "").trim(), target = String(rows[i][3] || "").trim();
+    if (target && MEMBERSHIP_LOG_ACTIONS_.indexOf(action) !== -1) out[target] = action;
+  }
+  return out;
+}
+
+/**
+ * Reinstatement board: the admin looked at a flagged member and decided the removal
+ * stands. Logged, so the flag doesn't come back (getReinstatementFlags reads the log).
+ */
+function dismissReinstatementFlag(memberName, note) {
+  return guardedCall_("dismissReinstatementFlag", dismissReinstatementFlagCore_, arguments);
+}
+function dismissReinstatementFlagCore_(memberName, note) {
+  requireManagement_();
+  var ss = getSpreadsheet_(), m = null;
+  readAllMembers_(ss).forEach(function (x) { if (x.name === memberName) m = x; });
+  if (!m) throw new Error("Member not found: " + memberName);
+  if (m.active) throw new Error(memberName + " is already active again.");
+  logActivity_(KEPT_REMOVED_LOG_ACTION_, memberName, note ? "Note: " + note : "Removal stands");
+  return { success: true, name: memberName };
+}
+
+// ---------- Records to tidy ----------
+var MEMBERSHIP_GONE_DETAILS_ = ["Left", "On Hiatus", "Alumnus", "Memorial", "Unpaid Subscription"];
+
+/**
+ * Members whose two status columns disagree, or are spelled differently from the app's
+ * words. Each comes with the choices that settle it. Writes nothing.
+ * kind: halfReinstated | inactiveButActive | activeButGone | spelling
+ */
+function membershipIssues_(ss) {
+  var details = readDetailStatusMap_(ss), out = [];
+  readAllMembers_(ss).forEach(function (m) {
+    var d = details[m.name], detail = d ? d.canon : "", issue = null;
+    if (!m.active && m.probation && !m.probationPassed && !m.probationFailed && detail !== "On Hiatus") {
+      issue = { kind: "halfReinstated", choices: ["rejoining"],
+        message: "A re-entry probation was started, but the Members sheet still says Inactive, so they're not on the register." };
+    } else if (!m.active && !m.probationFailed && (detail === "Active" || detail === "Rejoining")) {
+      issue = { kind: "inactiveButActive", choices: ["hiatus", "removed", "active"],
+        message: "The Members sheet says Inactive, but Member Details still says “" + d.raw + "”. One sheet was probably changed by hand. Say which is true." };
+    } else if (m.active && d && MEMBERSHIP_GONE_DETAILS_.indexOf(detail) !== -1) {
+      issue = { kind: "activeButGone", choices: ["offRegister", "keepActive"],
+        message: "Member Details says “" + d.raw + "”, but the Members sheet " +
+                 (m.statusRaw ? "says “" + m.statusRaw + "”" : "has no status") + ", so they're still on the register." };
+    } else if ((m.statusRaw && m.status !== m.statusRaw) || (d && d.raw && d.canon !== d.raw)) {
+      var bits = [];
+      if (m.statusRaw && m.status !== m.statusRaw) bits.push("Members sheet “" + m.statusRaw + "” → “" + m.status + "”");
+      if (d && d.raw && d.canon !== d.raw) bits.push("Member Details “" + d.raw + "” → “" + d.canon + "”");
+      issue = { kind: "spelling", choices: ["fix"],
+        message: "Spelled differently from the app's words. The app already reads it correctly; this writes the standard spelling: " + bits.join("; ") + "." };
+    }
+    if (!issue) return;
+    issue.name = m.name; issue.groups = m.groups;
+    issue.membersStatus = m.statusRaw; issue.detailStatus = d ? d.raw : ""; issue.hasDetails = !!d;
+    out.push(issue);
+  });
+  return out;
+}
+
+/** Full admins: the records to tidy (see membershipIssues_). */
+function getMembershipIssues() {
+  requireFullAdmin_();
+  return membershipIssues_(getSpreadsheet_());
+}
+
+/**
+ * Settles one record. choice is one of the issue's choices:
+ *   rejoining   finish a half-done reinstatement (Rejoining in both sheets)
+ *   hiatus      Inactive + On Hiatus: comes back later with no probation
+ *   removed     Inactive + Left: comes back through a rejoin request and probation
+ *   active      back to Active in both sheets, no probation
+ *   offRegister Members -> Inactive, to match what Member Details says
+ *   keepActive  Member Details -> Active (Rejoining if on probation)
+ *   fix         write the standard spelling of what's there
+ */
+function resolveMembershipIssue(memberName, choice) {
+  return guardedCall_("resolveMembershipIssue", resolveMembershipIssueCore_, arguments);
+}
+function resolveMembershipIssueCore_(memberName, choice) {
+  requireFullAdmin_();
+  var ss = getSpreadsheet_(), issue = null;
+  membershipIssues_(ss).forEach(function (i) { if (i.name === memberName) issue = i; });
+  if (!issue) throw new Error(memberName + "’s record doesn’t need tidying any more. Reload to see the latest.");
+  if (issue.choices.indexOf(choice) === -1) throw new Error("That isn’t one of the choices for " + memberName + ".");
+  var m = null;
+  readAllMembers_(ss).forEach(function (x) { if (x.name === memberName) m = x; });
+  var d = readDetailStatusMap_(ss)[memberName];
+  var did;
+  if (choice === "rejoining") {
+    setMembershipState_(ss, memberName, "Rejoining", "Rejoining");
+    did = "Reinstatement finished: Rejoining in both sheets";
+  } else if (choice === "hiatus") {
+    setMembershipState_(ss, memberName, "Inactive", "On Hiatus");
+    did = "On hiatus: comes back with no probation";
+  } else if (choice === "removed") {
+    setMembershipState_(ss, memberName, "Inactive", "Left");
+    did = "Removed: comes back through a rejoin request and probation";
+  } else if (choice === "active") {
+    reinstateMemberActive_(ss, memberName);
+    did = "Active in both sheets, no probation";
+  } else if (choice === "offRegister") {
+    setMembershipState_(ss, memberName, "Inactive", d && d.canon !== d.raw ? d.canon : null);
+    did = "Off the register, matching Member Details (" + (d ? d.canon : "") + ")";
+  } else if (choice === "keepActive") {
+    var keep = m.probation ? "Rejoining" : "Active";
+    setMembershipState_(ss, memberName, m.statusRaw && m.status !== m.statusRaw ? m.status : null, keep);
+    did = "Kept on the register: Member Details set to " + keep;
+  } else {
+    setMembershipState_(ss, memberName, m.statusRaw && m.status !== m.statusRaw ? m.status : null,
+                        d && d.raw && d.canon !== d.raw ? d.canon : null);
+    did = "Standard spelling written";
+  }
+  // A spelling fix changes no state, so it doesn't count as a membership move (latestMembershipMoves_).
+  logActivity_(choice === "fix" ? "Fixed status spelling" : "Tidied membership record", memberName, did);
+  var after = null;
+  readAllMembers_(ss).forEach(function (x) { if (x.name === memberName) after = x; });
+  return { success: true, name: memberName, choice: choice, did: did,
+           state: after ? membershipStateOf_(after, getMemberDetailStatus_(ss, memberName)) : "" };
+}
+
+/** Full admins: writes the standard spelling for every "spelling" record in one go. */
+function fixMembershipSpellings() {
+  return guardedCall_("fixMembershipSpellings", fixMembershipSpellingsCore_, arguments);
+}
+function fixMembershipSpellingsCore_() {
+  requireFullAdmin_();
+  var ss = getSpreadsheet_(), details = readDetailStatusMap_(ss), members = {}, fixed = [];
+  readAllMembers_(ss).forEach(function (m) { members[m.name] = m; });
+  membershipIssues_(ss).forEach(function (i) {
+    if (i.kind !== "spelling") return;
+    var m = members[i.name], d = details[i.name];
+    setMembershipState_(ss, i.name, m && m.statusRaw && m.status !== m.statusRaw ? m.status : null,
+                        d && d.raw && d.canon !== d.raw ? d.canon : null);
+    logActivity_("Fixed status spelling", i.name, "Standard spelling written");
+    fixed.push(i.name);
+  });
+  return { success: true, fixed: fixed.length, names: fixed };
+}
+
+// ---------- Hiatus and leaving, asked for from the profile ----------
+var MEMBERSHIP_REQUEST_TYPES_ = { hiatus: "Hiatus Request", leave: "Leave Request" };
+// The two join REQUEST_TYPES (in the settings block above), so every apology reader skips
+// them like the other requests. Runs as the script loads, before any function is called.
+(function () {
+  [MEMBERSHIP_REQUEST_TYPES_.hiatus, MEMBERSHIP_REQUEST_TYPES_.leave].forEach(function (t) {
+    if (REQUEST_TYPES.indexOf(t) === -1) REQUEST_TYPES.push(t);
+  });
+})();
+function isMembershipRequestType_(t) {
+  t = String(t || "").trim();
+  return t === MEMBERSHIP_REQUEST_TYPES_.hiatus || t === MEMBERSHIP_REQUEST_TYPES_.leave;
+}
+// The request row keeps its details as JSON in the End Date column, like Course Details.
+function membershipRequestReturnBy_(raw) {
+  try { var o = JSON.parse(String(raw || "")); return o && o.returnBy ? String(o.returnBy) : ""; } catch (e) { return ""; }
+}
+
+/** The signed-in member's state and any request of theirs still waiting. */
+function myMembershipInfo_(ss, member) {
+  var out = { state: membershipStateOf_(member, getMemberDetailStatus_(ss, member.name)), request: null };
+  var sh = ss.getSheetByName(APOLOGIES_SHEET);
+  if (!sh || sh.getLastRow() < 2) return out;
+  var data = sh.getDataRange().getValues();
+  for (var i = data.length - 1; i >= 1; i--) {
+    if (String(data[i][1] || "").trim() !== member.name) continue;
+    if (!isMembershipRequestType_(data[i][3]) || String(data[i][8]) !== "Pending") continue;
+    out.request = { rowIndex: i + 1, kind: String(data[i][3]).trim() === MEMBERSHIP_REQUEST_TYPES_.hiatus ? "hiatus" : "leave",
+                    reason: String(data[i][4] || ""), submittedAt: String(data[i][5] || ""),
+                    returnBy: membershipRequestReturnBy_(data[i][9]) };
+    break;
+  }
+  return out;
+}
+
+/**
+ * MEMBER - ask for a hiatus (kind "hiatus", optional return date) or to leave the
+ * Chorale (kind "leave"). Nothing changes until an admin approves it in Requests.
+ */
+function requestMembershipChange(kind, reason, returnBy) {
+  return guardedCall_("requestMembershipChange", requestMembershipChangeCore_, arguments);
+}
+function requestMembershipChangeCore_(kind, reason, returnBy) {
+  var type = MEMBERSHIP_REQUEST_TYPES_[kind];
+  if (!type) throw new Error("Choose a hiatus or leaving.");
+  reason = String(reason || "").trim();
+  if (!reason) throw new Error(kind === "hiatus" ? "Say briefly why you need a break." : "Say briefly why you’re leaving.");
+  var ss = getSpreadsheet_();
+  var email = Session.getActiveUser().getEmail();
+  if (!email) throw new Error("Could not detect your email.");
+  var member = findMemberByEmail_(ss, email.toLowerCase());
+  if (!member) throw new Error("This account has no membership record.");
+  if (!member.active) throw new Error("Your membership isn’t active, so there’s nothing to pause.");
+  returnBy = kind === "hiatus" ? String(returnBy || "").trim() : "";
+  if (returnBy) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(returnBy)) throw new Error("Pick a return date from the calendar.");
+    if (returnBy <= todayStr_()) throw new Error("The return date has to be after today.");
+  }
+  var sheet = ensureApologiesSheet_(ss);
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(15000); } catch (e) { throw new Error("The system is busy - please try again in a moment."); }
+  var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm:ss");
+  try {
+    var data = sheet.getDataRange().getValues();
+    for (var i = 1; i < data.length; i++) {
+      if (String(data[i][1] || "").trim() === member.name && isMembershipRequestType_(data[i][3]) && String(data[i][8]) === "Pending") {
+        throw new Error("You already have a request waiting for an admin. Withdraw it first if you want to change it.");
+      }
+    }
+    sheet.appendRow([todayStr_(), member.name, email, type, subsCellText_(reason, 500), now, "", "N/A", "Pending",
+                     JSON.stringify({ returnBy: returnBy }), ""]);
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  logActivity_(kind === "hiatus" ? "Asked for a hiatus" : "Asked to leave", member.name,
+               (returnBy ? "Back by " + returnBy + " | " : "") + "Reason: " + reason);
+  try {
+    var admins = getAdminEmails_(ss);
+    if (admins.length) {
+      MailApp.sendEmail({ to: admins.join(","), name: EMAIL_FROM_NAME,
+        subject: (kind === "hiatus" ? "Hiatus request — " : "Leaving request — ") + member.name,
+        htmlBody: buildEmail_("<p><b>" + subsEsc_(member.name) + "</b> has asked " +
+          (kind === "hiatus" ? "for a <b>hiatus</b>" + (returnBy ? ", back by " + subsEsc_(niceDate_(returnBy)) : "") : "to <b>leave the Chorale</b>") +
+          ".</p><p>Reason: " + subsEsc_(reason) + "</p><p>Approve or decline it in the app, under Requests.</p>",
+          { headerTitle: kind === "hiatus" ? "Hiatus Request" : "Leaving Request", signatureKey: "general" }) });
+    }
+  } catch (e) { Logger.log("membership request notify: " + e); }
+  return { success: true, kind: kind, returnBy: returnBy };
+}
+
+/** MEMBER - withdraw their own hiatus / leave request while it's still waiting. */
+function withdrawMembershipRequest(rowIndex) {
+  return guardedCall_("withdrawMembershipRequest", withdrawMembershipRequestCore_, arguments);
+}
+function withdrawMembershipRequestCore_(rowIndex) {
+  var ss = getSpreadsheet_();
+  var email = Session.getActiveUser().getEmail();
+  var member = email ? findMemberByEmail_(ss, email.toLowerCase()) : null;
+  if (!member) throw new Error("No member record found.");
+  var sheet = ss.getSheetByName(APOLOGIES_SHEET);
+  rowIndex = parseInt(rowIndex, 10);
+  if (!sheet || !(rowIndex >= 2) || rowIndex > sheet.getLastRow()) throw new Error("That request no longer exists. Reload to see the latest.");
+  var row = sheet.getRange(rowIndex, 1, 1, 11).getValues()[0];
+  if (String(row[1] || "").trim() !== member.name || !isMembershipRequestType_(row[3])) throw new Error("That request isn’t yours.");
+  if (String(row[8]) !== "Pending") throw new Error("An admin has already decided that request. Reload to see it.");
+  sheet.getRange(rowIndex, 9).setValue("Withdrawn");
+  sheet.getRange(rowIndex, 11).setValue("Withdrawn by the member");
+  logActivity_("Withdrew " + (String(row[3]).trim() === MEMBERSHIP_REQUEST_TYPES_.hiatus ? "hiatus" : "leave") + " request", member.name, "");
+  return { success: true };
+}
+
+/**
+ * ADMIN - approve a hiatus or leave request. Hiatus: Inactive + On Hiatus (returns later
+ * with no probation). Leave: Inactive + Left. The member is emailed either way.
+ */
+function approveMembershipRequest(rowIndex, memberName, note) {
+  return guardedCall_("approveMembershipRequest", approveMembershipRequestCore_, arguments);
+}
+function approveMembershipRequestCore_(rowIndex, memberName, note) {
+  requireManagement_();
+  var ss = getSpreadsheet_(), sheet = ss.getSheetByName(APOLOGIES_SHEET);
+  rowIndex = parseInt(rowIndex, 10);
+  if (!sheet || !(rowIndex >= 2) || rowIndex > sheet.getLastRow()) throw new Error("That request no longer exists. Reload to see the latest.");
+  var row = sheet.getRange(rowIndex, 1, 1, 11).getValues()[0];
+  var type = String(row[3] || "").trim();
+  if (!isMembershipRequestType_(type) || String(row[1] || "").trim() !== memberName) throw new Error("That request has changed. Reload to see the latest.");
+  if (String(row[8]) !== "Pending") throw new Error("That request was already decided (" + row[8] + ").");
+  var m = null;
+  readAllMembers_(ss).forEach(function (x) { if (x.name === memberName) m = x; });
+  if (!m) throw new Error("Member not found: " + memberName);
+  if (!m.active) throw new Error(memberName + "’s membership is already inactive.");
+  var hiatus = type === MEMBERSHIP_REQUEST_TYPES_.hiatus;
+  setMembershipState_(ss, memberName, "Inactive", hiatus ? "On Hiatus" : "Left", todayStr_());
+  note = String(note || "").trim();
+  sheet.getRange(rowIndex, 9).setValue("Approved");
+  sheet.getRange(rowIndex, 11).setValue(note || (hiatus ? "Approved — on hiatus" : "Approved — left the Chorale"));
+  var returnBy = membershipRequestReturnBy_(row[9]);
+  logActivity_(hiatus ? "Approved hiatus request" : "Approved leave request", memberName,
+               (returnBy ? "Back by " + returnBy : "") + (note ? (returnBy ? " | " : "") + "Note: " + note : ""));
+  var emailed = membershipRequestEmail_(String(row[2] || "") || m.email, memberName, type, true, note, returnBy);
+  return { success: true, name: memberName, kind: hiatus ? "hiatus" : "leave", emailed: emailed };
+}
+
+/** Tells the member what was decided. Returns true when the email went out. */
+function membershipRequestEmail_(to, memberName, type, approved, note, returnBy) {
+  if (!to) return false;
+  var hiatus = type === MEMBERSHIP_REQUEST_TYPES_.hiatus;
+  var first = subsEsc_(String(memberName || "").split(" ")[0] || "there");
+  var appUrl = APP_URL || ScriptApp.getService().getUrl();
+  var body;
+  if (approved && hiatus) {
+    body = "<p>Hi " + first + ",</p><p>Your hiatus has been approved. Your place is held, and rehearsals carry on without you being marked absent" +
+      (returnBy ? ". You said you’d be back by <b>" + subsEsc_(niceDate_(returnBy)) + "</b>" : "") + ".</p>" +
+      "<p>When you’re ready to come back, let an admin know and you’ll return straight to active, with no probation.</p>";
+  } else if (approved) {
+    body = "<p>Hi " + first + ",</p><p>Your request to leave the Chorale has been approved, and your membership is now inactive. " +
+      "Your attendance history and points stay on file.</p><p>If you ever want to come back, sign in and send a rejoin request.</p>";
+  } else {
+    body = "<p>Hi " + first + ",</p><p>Your request " + (hiatus ? "for a hiatus" : "to leave the Chorale") +
+      " wasn’t approved, so your membership stays active.</p>";
+  }
+  if (note) body += "<p>Note from the admin: " + subsEsc_(note) + "</p>";
+  body += '<p><a href="' + appUrl + '">Open the attendance system</a></p>';
+  try {
+    MailApp.sendEmail({ to: to, name: EMAIL_FROM_NAME,
+      subject: hiatus ? (approved ? "Your hiatus is approved" : "About your hiatus request")
+                      : (approved ? "You’ve left the Chorale" : "About your request to leave"),
+      htmlBody: buildEmail_(body, { headerTitle: "Membership Update", signatureKey: "general" }) });
+    return true;
+  } catch (e) { Logger.log("membership request email: " + e); return false; }
 }

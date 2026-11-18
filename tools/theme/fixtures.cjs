@@ -155,7 +155,11 @@ const apology = (rowIndex, date, name, type, kind, status, extra) => Object.assi
   submittedAt: date + " 12:10", onTime: true, status, endDate: "", rawEndDate: "", reviewNote: "",
 }, extra || {});
 
-function apologyQueue() {
+function apologyQueue(state) {
+  const extra = state && state.reqHiatus ? [
+    apology(11, "2026-10-14", "Joy Wambui", "Hiatus Request", "request", "Pending", { reason: "Clinical rotation until January", returnBy: "2027-01-20", rawEndDate: '{"returnBy":"2027-01-20"}' }),
+    apology(12, "2026-10-13", "Kevin Mutiso", "Rejoin Request", "request", "Pending", { reason: "Ready to come back after exams.", memberState: "unclear" }),
+  ] : [];
   return [
     apology(2, "2026-10-14", "Brian Otieno", "Emergency", "emergency", "Pending", { onTime: false, reason: "Family emergency — had to travel home." }),
     apology(3, "2026-10-14", "Cynthia Achieng", "Absent", "absent", "Pending"),
@@ -168,17 +172,35 @@ function apologyQueue() {
     apology(10, "2026-10-09", "Esther Njeri", "Course Details", "request", "Approved", {
       reason: "Faculty: SCES | Course: BBIT | Year: 3 | Reason: Moved year", rawEndDate: '{"courseFaculty":"SCES","courseName":"BBIT","yearOfStudy":"3"}',
       current: { courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "2" } }),
-  ];
+  ].concat(extra);
 }
 
-function memberList() {
+// Membership records (18 Nov), all off by default:
+// state.tidy: true (Requests: records to tidy) · state.reqHold: "approve" (a decision left in flight)
+// state.reqHiatus: true (the queue gains a hiatus request and a rejoin from an unclear record)
+// state.roster: "removed" | "unclear" (Victor Otieno's roster state) · state.memberEdit: "unclear"
+// state.mship: "active" | "waiting" (the profile's Membership card) · state.logHold: true (conduct log loading)
+const TIDY = [
+  { kind: "inactiveButActive", name: "Kevin Mutiso", groups: ["Band"], membersStatus: "Inactive", detailStatus: "Active", hasDetails: true, choices: ["hiatus", "removed", "active"],
+    message: "The Members sheet says Inactive, but Member Details still says \u201cActive\u201d. One sheet was probably changed by hand. Say which is true." },
+  { kind: "activeButGone", name: "Hellen Mutua", groups: ["Choir", "Orchestra"], membersStatus: "Active", detailStatus: "On Hiatus", hasDetails: true, choices: ["offRegister", "keepActive"],
+    message: "Member Details says \u201cOn Hiatus\u201d, but the Members sheet says \u201cActive\u201d, so they're still on the register." },
+  { kind: "spelling", name: "Esther Njeri", groups: ["Choir"], membersStatus: "Inactive", detailStatus: "on hiatus", hasDetails: true, choices: ["fix"],
+    message: "Spelled differently from the app's words. The app already reads it correctly; this writes the standard spelling: Member Details \u201con hiatus\u201d \u2192 \u201cOn Hiatus\u201d." },
+  { kind: "spelling", name: "Ian Mwangi", groups: ["Choir"], membersStatus: "Hiatus", detailStatus: "On Hiatus", hasDetails: true, choices: ["fix"],
+    message: "Spelled differently from the app's words. The app already reads it correctly; this writes the standard spelling: Members sheet \u201cHiatus\u201d \u2192 \u201cInactive\u201d." },
+];
+function memberList(state) {
+  state = state || {};
   return PEOPLE.map((p, i) => ({
     name: p.name, email: email(p.name), phone: "+254 7" + String(10000000 + i * 1234567).slice(0, 8), admNo: String(140000 + i * 37),
     groups: p.groups, roles: p.roles, active: i !== 10, probation: i === 9 || i === 6, probationPassed: false, probationFailed: false,
     probationStart: i === 9 || i === 6 ? "2026-09-01" : "", probationEnd: "", profilePhoto: "",
     gender: i % 2 ? "M" : "F", yearOfStudy: String(1 + (i % 4)), courseFaculty: ["SCES", "SBS", "SHSS"][i % 3], memberStatus: i === 10 ? "On Hiatus" : "Active",
     attendanceRate: rate(GRID[i]), attended: GRID[i].filter(attended).length, totalSessions: GRID[i].length,
-  }));
+  })).map((m, i) => i !== 10 || !state.roster ? m : Object.assign(m, state.roster === "unclear"
+    ? { memberStatus: "Active", detailStatus: "Active", status: "Inactive", membershipState: "unclear" }
+    : { memberStatus: "Left", detailStatus: "Left", status: "Inactive", membershipState: "removed" }));
 }
 
 // One myApology per status the backend can return on getUpcomingSessions() (plan §4.2).
@@ -509,7 +531,7 @@ function fixtures(scenario, state) {
       return c ? Object.assign(r, { subscriptions: c }) : r; },
     getMembers: () => PEOPLE.map(p => ({ name: p.name, groups: p.groups, roles: p.roles, probation: p.name === "Joy Wambui", probationStart: "2026-09-01" })),
     getAllMemberNames: () => PEOPLE.map(p => p.name),
-    getMemberList: memberList,
+    getMemberList: () => memberList(state),
     getFilteredMemberNames: () => PEOPLE.map(p => p.name),
     getMemberFilterOptions: () => ({ sections: ["Choir", "Band", "Orchestra"], roles: { Choir: ["Soprano", "Alto", "Tenor", "Bass"], Band: ["Guitar", "Drums", "Keys"], Orchestra: ["Violin", "Cello"] },
       genders: ["F", "M"], faculties: ["SBS", "SCES", "SHSS"], yearsOfStudy: ["1", "2", "3", "4"], probationStatuses: ["On probation", "Passed"], memberStatuses: ["Active", "On Hiatus"] }),
@@ -517,6 +539,8 @@ function fixtures(scenario, state) {
     getMemberHistory: historyFor,
     getMemberForEdit: name => { const m = memberList().find(x => x.name === name) || memberList()[0];
       return Object.assign({}, m, { membership: state.memberEdit === "unpaid" ? { state: "unpaid", detailStatus: "Unpaid Subscription", active: false, availableActions: [] }
+        : state.memberEdit === "unclear" ? { state: "unclear", detailStatus: "Active", detailRaw: "Active", membersStatus: "Inactive", active: false, availableActions: [],
+            tidy: { kind: "inactiveButActive", message: TIDY[0].message, choices: ["hiatus", "removed", "active"] } }
         : { state: "active", detailStatus: "Active", active: true, availableActions: ["hiatus", "inactive"] }, choirPart: m.roles.Choir || "", bandRole: m.roles.Band || "", orchestraRole: m.roles.Orchestra || "", details: { courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "2", nationality: "Kenyan", gender: "F" } }); },
     // Section admins get passport, national ID and next of kin blank, listed in redacted[].
     getMemberDetails: () => {
@@ -547,9 +571,11 @@ function fixtures(scenario, state) {
     getScoreboard: scoreboard,
     getProbationDashboard: () => [probationInfo("Joy Wambui", [AU, P, AU, AE, AU]), probationInfo("George Kamau", [P, LU, P, P, LU, P, P]), probationInfo("Ian Mwangi", [P, P, P, P, P, P, P, P, P, P])],
     getProbationOutcomeFlags: () => [],
-    getApologyQueue: apologyQueue,
+    getApologyQueue: () => apologyQueue(state),
+    getMembershipIssues: () => (state.tidy ? TIDY : []),
+    approveApology: () => (state.reqHold === "approve" ? HOLD : { success: true, backfilled: 0, offensesRemoved: 0, reinstatementFlagged: false, backfillNote: "", probationFlag: null }),
     getReinstatementFlags: () => [{ name: "Victor Otieno", groups: ["Choir"], currentStreak: 1, reason: "Removed for consecutive unexcused absences, but the current streak is now 1 after an approved apology." }],
-    getOffenseList: () => [{ rowIndex: 2, date: "2026-10-07", name: "Victor Otieno", description: "3 consecutive unexcused absences", recordedBy: "System", points: -3 },
+    getOffenseList: () => state.logHold ? HOLD : [{ rowIndex: 2, date: "2026-10-07", name: "Victor Otieno", description: "3 consecutive unexcused absences", recordedBy: "System", points: -3 },
       { rowIndex: 3, date: "2026-09-30", name: "Dennis Ouma", description: "Disruptive during rehearsal", recordedBy: "Test Admin", points: -2 }],
     getRewardCategories: () => [{ category: "Perfect attendance (month)", points: 5, variable: false }, { category: "Extra effort", points: "", variable: true }],
     getRewardList: () => [{ rowIndex: 2, date: "2026-10-01", name: "Amani Wanjiru", category: "Perfect attendance (month)", description: "[auto:perfect] September", points: 5, recordedBy: "System" }],
@@ -558,11 +584,13 @@ function fixtures(scenario, state) {
       : { name: SELF.name, email: SELF.email, groups: SELF.groups, roles: SELF.roles, probation: false, probationPassed: !failed, probationFailed: failed,
           probationPenalty: failed ? -5 : 0, probationAcknowledged: !failed, probationInfo: failed ? probationInfo(SELF.name, [AU, P, AU, AE, AU, AU, P, AU, AE, AU]) : null,
           onboardingCompleted: true, history: historyFor(failed ? "Victor Otieno" : "Brian Otieno") },
-    getMyApologies: () => apologyQueue().slice(1, 4),
+    getMyApologies: () => apologyQueue(state).slice(1, 4),
     getMyProfile: () => superAdmin
       ? { isMember: false, name: "", email: "oversight@example.org", groups: [], history: [], message: "This account has no membership record, so there is no personal attendance to show." }
       : { name: SELF.name, email: SELF.email, phone: "+254 700 000000", admNo: "140001", groups: SELF.groups, roles: SELF.roles, profilePhoto: "",
-          details: { gender: "F", courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "2", nationality: "Kenyan" } },
+          details: { gender: "F", courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "2", nationality: "Kenyan" },
+          membership: !state.mship ? undefined : { state: "active", request: state.mship !== "waiting" ? null
+            : { rowIndex: 14, kind: "hiatus", reason: "Clinical rotation until January", submittedAt: "2026-10-13 09:12:00", returnBy: "2027-01-20" } } },
     getConfigLists: () => ({ choirParts: ["Soprano", "Alto", "Tenor", "Bass"], bandRoles: ["Guitar", "Drums", "Keys"], orchestraRoles: ["Violin", "Cello"], faculties: ["SBS", "SCES", "SHSS"] }),
     // Off by default: the banner sits above every tab, so it only shows on the screens that ask for it.
     getTodaysBirthdaysForBanner: () => (state.birthdays === "banner" ? BIRTHDAY_BANNER : []),

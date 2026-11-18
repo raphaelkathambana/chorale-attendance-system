@@ -1344,6 +1344,11 @@ body:has(#changesBar) #tab-view, body:has(#changesBar) #tab-sessions { padding-b
 .apology-queue-list .apology-queue-item.emergency { border-left: 3px solid var(--crimson); background: var(--crimson-100); }
 .apology-queue-list .apology-queue-item.emergency:hover { background: var(--crimson-wash); }
 .apology-queue-list .apology-queue-item.emergency.selected { background: var(--crimson-wash); border-left-color: var(--crimson); }
+/* The detail pane sticks beside the list; when a long reason makes it taller than the screen it
+   scrolls on its own, so its buttons stay reachable while the list scrolls with the page. */
+@media (min-width: 1024px) {
+  .apology-detail-pane { max-height: calc(100vh - 56px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--paper-300) transparent; }
+}
 .em-tag { font-family: var(--f-mono); font-size: 9px; font-weight: 700; letter-spacing: 0.12em; padding: 3px 6px; border-radius: 3px; background: var(--crimson-fill); color: var(--on-accent); }
 .em-callout { display: flex; gap: 12px; align-items: flex-start; margin-top: 16px; padding: 14px 16px; border-radius: 12px; background: var(--crimson-100); border: 1px solid var(--crimson-500); }
 .em-callout-mark { width: 26px; height: 26px; border-radius: 999px; background: var(--crimson-fill); color: var(--on-accent); display: flex; align-items: center; justify-content: center; font-family: var(--f-mono); font-size: 13px; font-weight: 700; flex-shrink: 0; }
@@ -1700,6 +1705,15 @@ body.view-only [onclick*="approveNameChange"],
 body.view-only [onclick*="approveCourseDetailsChange"],
 body.view-only [onclick*="adminReinstateMember"],
 body.view-only [onclick*="reinstateFlagged"],
+body.view-only [onclick*="keepRemovedFlagged"],
+body.view-only [onclick*="rosterMemberAct"],
+body.view-only [onclick*="approveMembershipRequestNow"],
+body.view-only [onclick*="tidyResolve"],
+body.view-only [onclick*="tidyFixAllSpellings"],
+body.view-only [onclick*="epTidy"],
+body.view-only [onclick*="epMsRun"],
+body.view-only [onclick*="openMembershipDialog"],
+body.view-only [onclick*="withdrawMyMembershipRequest"],
 body.view-only [onclick*="applyProbationCorrection"],
 body.view-only .pof-notify,
 body.view-only [onclick*="epSetHiatus"],
@@ -2063,6 +2077,15 @@ body.year-archived [onclick*="approveNameChange"],
 body.year-archived [onclick*="approveCourseDetailsChange"],
 body.year-archived [onclick*="adminReinstateMember"],
 body.year-archived [onclick*="reinstateFlagged"],
+body.year-archived [onclick*="keepRemovedFlagged"],
+body.year-archived [onclick*="rosterMemberAct"],
+body.year-archived [onclick*="approveMembershipRequestNow"],
+body.year-archived [onclick*="tidyResolve"],
+body.year-archived [onclick*="tidyFixAllSpellings"],
+body.year-archived [onclick*="epTidy"],
+body.year-archived [onclick*="epMsRun"],
+body.year-archived [onclick*="openMembershipDialog"],
+body.year-archived [onclick*="withdrawMyMembershipRequest"],
 body.year-archived [onclick*="applyProbationCorrection"],
 body.year-archived .pof-notify,
 body.year-archived [onclick*="epSetHiatus"],
@@ -2454,6 +2477,57 @@ body.year-archived #dashRangeSeg [data-range="month"] { display: none !important
   .subs-spin { animation-duration: 2s; }
   .subs-sync.is-on, .subs-q-done, .subs-done-mark, .subs-nudge, .subs-skel, .subs-reading, .subs-readerr { animation: none; }
   .subs-q.is-leaving { transition: none; }
+}
+/* ─── TRANSITIONS · MEMBERSHIP (Scripts §15) ─────────────────────────────── */
+.ux-spin { display: inline-block; width: 12px; height: 12px; flex-shrink: 0; border: 2px solid var(--paper-300); border-top-color: var(--gold); border-radius: 50%; animation: spin .8s linear infinite; }
+.ux-busy { pointer-events: none; }
+.ux-busy > :not(.ux-acts):not(.apq-state):not(.apq-acts) { opacity: .55; transition: opacity .2s ease; }
+.ux-busyline { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 10px; background: var(--paper-100); color: var(--ink-600); font-size: 12.5px; font-weight: 600; animation: ux-in .2s ease both; }
+.ux-done { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; font-weight: 600; line-height: 1.4; animation: ux-in .2s ease both; }
+.ux-done.ok { background: var(--present-bg); color: var(--present); }
+.ux-done.bad { background: var(--crimson-100); color: var(--crimson-600); }
+.ux-done.muted { background: var(--paper-200); color: var(--ink-600); }
+.ux-acts > .ux-busyline, .ux-acts > .ux-done { flex: 1 1 100%; }
+.ux-leaving { overflow: hidden; transition: opacity .25s ease, max-height .3s ease .08s, margin .3s ease .08s, padding .3s ease .08s, border-width .3s ease .08s; }
+.ux-gone { opacity: 0; max-height: 0 !important; margin-top: 0 !important; margin-bottom: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; border-width: 0 !important; }
+.ux-fadein { animation: ux-in .22s ease both; }
+.ux-sync { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-family: var(--f-mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-500); animation: ux-in .2s ease both; }
+.apq-state { margin-top: 8px; }
+.apq-state .ux-busyline, .apq-state .ux-done { padding: 6px 10px; font-size: 11.5px; }
+.apq-badge.is-ok { background: var(--present-bg) !important; color: var(--present) !important; }
+.apq-badge.is-bad { background: var(--crimson-100) !important; color: var(--crimson-600) !important; }
+.apq-badge.is-muted { background: var(--paper-200) !important; color: var(--ink-600) !important; }
+.rf-keep { color: var(--ink-500); }
+.md-state-note { padding: 10px 12px; border-radius: 10px; background: var(--paper-100); border: 1px solid var(--paper-200); font-size: 12px; line-height: 1.5; color: var(--ink-600); }
+.ms-tidy-msg { margin-top: 8px; }
+.tidy-card { padding: 16px 18px; margin-bottom: 18px; }
+.tidy-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.tidy-head .ux-acts { display: flex; }
+.tidy-intro { font-size: 12.5px; color: var(--ink-600); line-height: 1.5; margin: 6px 0 4px; }
+.tidy-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; padding: 12px 0 0; margin-top: 11px; border-top: 1px solid var(--paper-200); }
+.tidy-main { flex: 1; min-width: 200px; }
+.tidy-name { font-size: 13px; font-weight: 600; color: var(--ink); }
+.tidy-meta { font-family: var(--f-mono); font-size: 10px; letter-spacing: .06em; color: var(--ink-500); margin-top: 4px; }
+.tidy-msg { font-size: 12px; color: var(--ink-600); line-height: 1.45; margin-top: 6px; }
+.tidy-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.mship-card { margin-top: 14px; }
+.mship-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mship-text { font-size: 12.5px; color: var(--ink-600); line-height: 1.55; margin: 10px 0 0; }
+.mship-reason { margin-top: 8px; font-size: 12.5px; font-style: italic; color: var(--ink-700); }
+.mship-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.mship-acts .btn { padding: 9px 14px; font-size: 12.5px; }
+.mship-leave { color: var(--crimson-600); }
+#mshipDlg textarea { font-family: var(--f-sans); }
+.draft-row.is-opening { opacity: .65; transition: opacity .2s ease; }
+.btn-export.is-busy { cursor: progress; }
+.btn-export.is-busy::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; vertical-align: -1px; border: 2px solid var(--paper-300); border-top-color: var(--gold); border-radius: 50%; animation: spin .8s linear infinite; }
+.offline-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 16px; background: var(--crimson-fill); color: var(--on-accent); font-size: 12.5px; font-weight: 600; text-align: center; }
+.offline-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--on-accent); flex-shrink: 0; }
+@keyframes ux-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .ux-spin, .btn-export.is-busy::before { animation-duration: 2s; }
+  .ux-busyline, .ux-done, .ux-fadein, .ux-sync { animation: none; }
+  .ux-leaving { transition: none; }
 }
 </style>
 </head>

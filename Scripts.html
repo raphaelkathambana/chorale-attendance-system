@@ -939,7 +939,7 @@ function renderPodiumHero(top3) {
 function renderApologiesView() {
   var isDesktop = window.matchMedia && window.matchMedia('(min-width: 1024px)').matches;
   // Level 1 — request type · Level 2 — status within that type
-  var head = '<div id="reinstateFlagsPanel"></div><div id="probationFlagsPanel"></div>'
+  var head = '<div id="tidyPanel"></div><div id="reinstateFlagsPanel"></div><div id="probationFlagsPanel"></div>'
            + '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap">'
            +   requestTypeChips()
            +   '<button class="btn-export" onclick="loadApologyQueue()">Refresh \u27f3</button>'
@@ -963,7 +963,8 @@ function renderApologiesView() {
 var requestTypeFilter = "all";
 function reqBucket(a) {
   if (a.type === "Section Transfer") return "transfers";
-  if (a.type === "Name Change" || a.type === "Restart Probation" || a.type === "Course Details" || a.type === "Rejoin Request") return "changes";
+  if (a.type === "Name Change" || a.type === "Restart Probation" || a.type === "Course Details" || a.type === "Rejoin Request"
+      || a.type === "Hiatus Request" || a.type === "Leave Request") return "changes";
   return "apologies";
 }
 function requestTypeChips() {
@@ -1013,9 +1014,12 @@ function renderApologyQueueContent() {
     var listEl = document.getElementById("apologyQueueList");
     if (!listEl) { /* fallback if DOM not ready */ var c = document.getElementById("apologyQueueContent"); if (c) c.innerHTML = renderApologyList(); return; }
     listEl.innerHTML = renderApologyList();
-    // Auto-select first pending if none selected
-    if (selectedApologyIdx === null && apologyQueue.length > 0) {
-      selectedApologyIdx = 0;
+    // Nothing selected: the first request the list shows (not just the first in the sheet,
+    // which the status filter may be hiding).
+    if (selectedApologyIdx === null || !apologyQueue[selectedApologyIdx] || !apologyMatchesFilter(apologyQueue[selectedApologyIdx])) {
+      var firstVis = apqVisibleRows()[0];
+      selectedApologyIdx = firstVis != null ? apqIndexOfRow(firstVis) : null;
+      if (selectedApologyIdx !== null) listEl.innerHTML = renderApologyList();
     }
     renderApologyDetail();
     return;
@@ -1050,11 +1054,7 @@ function renderApologyList() {
   var currentStatus = "";
   // Pending emergencies sit at the top: they are past the deadline already, and
   // until someone decides, a register stays wrong.
-  var order = [];
-  for (var q = 0; q < apologyQueue.length; q++) order.push(q);
-  order.sort(function (x, y) {
-    return (isPendingEmergency(apologyQueue[y]) ? 1 : 0) - (isPendingEmergency(apologyQueue[x]) ? 1 : 0);
-  });
+  var order = apqOrder();
   for (var oi = 0; oi < order.length; oi++) {
     var i = order[oi];
     var a = apologyQueue[i];
@@ -1087,7 +1087,7 @@ function renderApologyList() {
       var pillFg = isPendingEmergency(a) ? 'var(--on-accent)' : stColor;
       var pillTxt = isPendingEmergency(a) ? 'EMERGENCY'
                   : (a.status === "Pending" ? (a.onTime ? "ON TIME" : "REVIEW") : a.status.toUpperCase());
-      h += '<div class="apology-queue-item' + sel + (isEm ? ' emergency' : '') + '" onclick="selectApology(' + i + ')">'
+      h += '<div class="apology-queue-item' + sel + (isEm ? ' emergency' : '') + '" id="apq_' + a.rowIndex + '" onclick="selectApology(' + i + ')">'
         +    '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px">'
         +      '<span style="font-size:13.5px;font-weight:600;color:var(--ink)">' + esc(a.name) + '</span>'
         +      '<span style="font-family:var(--f-mono);font-size:9px;font-weight:700;letter-spacing:.12em;padding:3px 6px;border-radius:3px;white-space:nowrap;background:' + pillBg + ';color:' + pillFg + '">' + pillTxt + '</span>'
@@ -1099,7 +1099,7 @@ function renderApologyList() {
         + '</div>';
     } else {
       // Mobile: full card with actions inline
-      h += '<div class="stat-card" style="padding:14px 16px' + (isEm ? ';border-color:var(--crimson-500);background:var(--crimson-100)' : '') + '">'
+      h += '<div class="stat-card" id="apqm_' + a.rowIndex + '" style="padding:14px 16px' + (isEm ? ';border-color:var(--crimson-500);background:var(--crimson-100)' : '') + '">'
         +    '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:8px">'
         +      '<div style="flex:1;min-width:0">'
         +        '<div style="font-weight:600;font-size:13px;color:var(--ink)">' + esc(a.name) + timeTag + '</div>'
@@ -1110,10 +1110,10 @@ function renderApologyList() {
         +        '<div style="font-size:12.5px;color:var(--ink-700);margin-top:6px;font-style:italic">"' + esc(pr.cleanReason || a.reason) + '"</div>'
         +        (a.reviewNote ? '<div style="font-size:11.5px;color:var(--ink-500);margin-top:6px">Admin note: ' + esc(a.reviewNote) + '</div>' : '')
         +      '</div>'
-        +      '<span style="font-family:var(--f-mono);font-size:10px;font-weight:700;letter-spacing:.12em;color:' + stColor + '">' + a.status.toUpperCase() + '</span>'
+        +      '<span class="apq-status" style="font-family:var(--f-mono);font-size:10px;font-weight:700;letter-spacing:.12em;color:' + stColor + '">' + a.status.toUpperCase() + '</span>'
         +    '</div>';
-      if (a.status === "Pending") {
-        h += '<div style="display:flex;gap:6px;margin-top:8px;justify-content:flex-end">';
+      if (a.status === "Pending" && !isLocked()) {
+        h += '<div class="apq-acts" style="display:flex;gap:6px;margin-top:8px;justify-content:flex-end;flex-wrap:wrap">';
         if (a.type === "Restart Probation") {
           h += '<button class="btn-export" style="border-color:var(--present);color:var(--present)" onclick="adminApproveRestart(\'' + esc(a.name).replace(/'/g, "\\'") + '\',' + a.rowIndex + ')">Approve restart</button>';
         } else if (a.type === "Rejoin Request") {
@@ -1124,6 +1124,8 @@ function renderApologyList() {
           h += '<button class="btn-export" style="border-color:var(--present);color:var(--present)" onclick="approveNameChange(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\')">Approve name change</button>';
         } else if (a.type === "Course Details") {
           h += '<button class="btn-export" style="border-color:var(--present);color:var(--present)" onclick="approveCourseDetailsChange(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\')">Approve change</button>';
+        } else if (a.type === "Hiatus Request" || a.type === "Leave Request") {
+          h += '<button class="btn-export" style="border-color:var(--present);color:var(--present)" onclick="approveMembershipRequestNow(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\',\'' + (a.type === "Hiatus Request" ? "hiatus" : "leave") + '\')">' + (a.type === "Hiatus Request" ? "Approve hiatus" : "Approve leaving") + '</button>';
         } else {
           h += '<button class="btn-export" style="border-color:var(--present);color:var(--present)" onclick="adminApprove(' + a.rowIndex + ')">Approve</button>';
         }
@@ -1190,6 +1192,8 @@ function renderApologyDetail() {
   if (a.status === "Pending" && a.type === "Name Change")      statusLabel = "PENDING \u00b7 NAME CHANGE";
   if (a.status === "Pending" && a.type === "Course Details")   statusLabel = "PENDING \u00b7 ACADEMIC DETAILS";
   if (a.status === "Pending" && a.type === "Rejoin Request")   statusLabel = "PENDING \u00b7 REJOIN REQUEST";
+  if (a.status === "Pending" && a.type === "Hiatus Request")   statusLabel = "PENDING \u00b7 HIATUS REQUEST";
+  if (a.status === "Pending" && a.type === "Leave Request")    statusLabel = "PENDING \u00b7 LEAVING REQUEST";
   var isEmergency = a.kind === "emergency";
   var emPending = isEmergency && a.status === "Pending";
   if (emPending) statusLabel = "EMERGENCY \u00b7 AWAITING DECISION";
@@ -1202,7 +1206,7 @@ function renderApologyDetail() {
         +     '<div class="eyebrow"' + (isEmergency ? ' style="color:var(--crimson-600)"' : '') + '>' + apologyKindLabel(a).toUpperCase() + ' \u00b7 ' + apologySubLine(a) + '</div>'
         +     '<h2 style="margin-top:4px">' + esc(a.name) + '</h2>'
         +   '</div>'
-        +   '<span style="font-family:var(--f-mono);font-size:10px;font-weight:700;letter-spacing:.14em;padding:6px 10px;border-radius:4px;background:' + badgeBg + ';color:' + badgeFg + ';white-space:nowrap">' + statusLabel + '</span>'
+        +   '<span id="apqBadge" class="apq-badge" style="font-family:var(--f-mono);font-size:10px;font-weight:700;letter-spacing:.14em;padding:6px 10px;border-radius:4px;background:' + badgeBg + ';color:' + badgeFg + ';white-space:nowrap">' + statusLabel + '</span>'
         + '</div>';
 
   if (emPending) {
@@ -1250,6 +1254,33 @@ function renderApologyDetail() {
       +            '<span class="consequence-arrow">\u2192</span>' : '')
       +    '<span style="font-size:15px;font-weight:600;color:var(--ink)">' + esc(newC || '\u2014') + '</span>'
       + '</div>';
+  } else if (a.status === "Pending" && (a.type === "Hiatus Request" || a.type === "Leave Request")) {
+    var hFirst = ((a.name || "").trim().split(/\s+/)[0]) || "They", isH = a.type === "Hiatus Request";
+    h += '<div class="eyebrow" style="margin-bottom:8px">' + (isLocked() ? 'If approved' : 'If you approve') + '</div>'
+      +  '<div class="consequence-preview">'
+      +    '<span class="prob-tag" style="font-size:11px;padding:4px 9px;background:var(--present-bg);color:var(--present)">ACTIVE</span>'
+      +    '<span class="consequence-arrow">\u2192</span>'
+      +    (isH ? '<span class="prob-tag" style="font-size:11px;padding:4px 9px;background:var(--gold-100);color:var(--gold-700)">ON HIATUS</span>'
+                : '<span class="inactive-tag" style="font-size:11px;padding:4px 9px">LEFT \u00b7 INACTIVE</span>')
+      + '</div>'
+      +  '<p style="font-size:12.5px;color:var(--ink-600);line-height:1.55;margin-top:12px">' + (isH
+          ? esc(hFirst) + ' comes off the register today and absences stop counting. ' + (a.returnBy ? 'They expect to be back by <b>' + esc(niceDay(a.returnBy)) + '</b>. ' : '') + 'When they\u2019re back, Reactivate returns them straight to active, <b>no probation</b>.'
+          : esc(hFirst) + '\u2019s membership becomes inactive today. History and points stay on file; to come back they\u2019d send a rejoin request.')
+      +  ' They\u2019re emailed either way.</p>';
+  } else if (a.status === "Pending" && a.type === "Rejoin Request" && a.memberState === "unclear") {
+    h += '<div class="em-callout" style="margin-top:0;margin-bottom:20px">'
+      +    '<div class="em-callout-mark">!</div>'
+      +    '<div class="em-callout-body">Their record is unclear: the Members sheet says Inactive but Member Details doesn\u2019t. '
+      +      'Settle it under <b>Membership records to tidy</b> above first. If they were on a break, mark them on hiatus and approving brings them back with no probation.</div>'
+      + '</div>';
+  } else if (a.status === "Pending" && a.type === "Rejoin Request" && a.memberState === "hiatus") {
+    h += '<div class="eyebrow" style="margin-bottom:8px">' + (isLocked() ? 'If approved' : 'If you approve') + '</div>'
+      +  '<div class="consequence-preview">'
+      +    '<span class="prob-tag" style="font-size:11px;padding:4px 9px;background:var(--gold-100);color:var(--gold-700)">ON HIATUS</span>'
+      +    '<span class="consequence-arrow">\u2192</span>'
+      +    '<span class="prob-tag" style="font-size:11px;padding:4px 9px;background:var(--present-bg);color:var(--present)">ACTIVE \u00b7 NO PROBATION</span>'
+      + '</div>'
+      +  '<p style="font-size:12.5px;color:var(--ink-600);line-height:1.55;margin-top:12px">They\u2019re on hiatus, so they come straight back to active.</p>';
   } else if (a.status === "Pending" && a.type === "Rejoin Request") {
     var rjFirst = ((a.name || "").trim().split(/\s+/)[0]) || "They";
     h += '<div class="eyebrow" style="margin-bottom:8px">' + (isLocked() ? 'If approved' : 'If you approve') + '</div>'
@@ -1286,13 +1317,18 @@ function renderApologyDetail() {
       +    'font-family:var(--f-mono);font-size:9.5px;letter-spacing:.1em;color:var(--ink-400)">'
       +    (isArchiveView() ? esc(ACTIVE_YEAR) + ' \u00b7 ARCHIVED \u00b7 LEFT UNRESOLVED' : 'VIEW ONLY \u00b7 NO DECISION FROM THIS ACCOUNT') + '</div>';
   } else if (a.status === "Pending") {
-    h += '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px">'
+    h += '<div id="apqActs" style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap">'
       +    '<button class="btn btn-secondary" style="padding:10px 18px;font-size:13px" onclick="selectApology(null)">Skip</button>';
     if (a.type === "Restart Probation") {
       h += '<button class="btn btn-primary" style="padding:10px 22px;font-size:13px" onclick="adminApproveRestart(\'' + esc(a.name).replace(/'/g, "\\'") + '\',' + a.rowIndex + ')">Approve restart</button>';
     } else if (a.type === "Rejoin Request") {
       h += '<button class="btn btn-crimson" style="padding:10px 18px;font-size:13px" onclick="adminReject(' + a.rowIndex + ')">Decline</button>';
-      h += '<button class="btn btn-primary" style="padding:10px 22px;font-size:13px" onclick="approveRejoin(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\')">Approve rejoin</button>';
+      h += a.memberState === "unclear"
+        ? '<button class="btn btn-primary" style="padding:10px 22px;font-size:13px" disabled title="Settle the record first">Approve rejoin</button>'
+        : '<button class="btn btn-primary" style="padding:10px 22px;font-size:13px" onclick="approveRejoin(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\')">' + (a.memberState === "hiatus" ? "Approve \u00b7 back from hiatus" : "Approve rejoin") + '</button>';
+    } else if (a.type === "Hiatus Request" || a.type === "Leave Request") {
+      h += '<button class="btn btn-crimson" style="padding:10px 18px;font-size:13px" onclick="adminReject(' + a.rowIndex + ')">Decline</button>';
+      h += '<button class="btn btn-primary" style="padding:10px 22px;font-size:13px" onclick="approveMembershipRequestNow(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\',\'' + (a.type === "Hiatus Request" ? "hiatus" : "leave") + '\')">' + (a.type === "Hiatus Request" ? "Approve hiatus" : "Approve leaving") + '</button>';
     } else if (a.type === "Section Transfer") {
       h += '<button class="btn btn-crimson" style="padding:10px 18px;font-size:13px" onclick="adminReject(' + a.rowIndex + ')">Reject</button>';
       h += '<button class="btn btn-primary" style="padding:10px 22px;font-size:13px" onclick="approveSectionTransfer(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\')">Approve transfer</button>';
@@ -1314,7 +1350,9 @@ function renderApologyDetail() {
       + '</div>';
   }
 
-  c.innerHTML = h;
+  // After a decision the next request fades in where the last one was.
+  c.innerHTML = apqFadeIn ? '<div class="ux-fadein">' + h + '</div>' : h;
+  apqFadeIn = false;
 }
 
 // Reads the inline review note if present (desktop), else falls back to prompt (mobile)
@@ -1513,6 +1551,7 @@ function isRejoining(m) {
 }
 function isOnHiatus(m) {
   if (!m) return false;
+  if (m.membershipState) return m.membershipState === "hiatus";
   var d = String(m.detailStatus || m.memberStatus || "").toLowerCase();
   return !!m.onHiatus || d === "on hiatus";
 }
@@ -1527,6 +1566,8 @@ function memberStatusBadges(m, sty) {
   // On Hiatus is inactive in Members but is a planned break, not a removal — it must
   // never read as INACTIVE, since those two states return by different routes.
   if (isOnHiatus(m)) return tag("prob-tag", gold, "ON HIATUS");
+  if (m.membershipState === "unpaid") return tag("inactive-tag", "", "PAUSED \u00b7 SUBSCRIPTION");
+  if (m.membershipState === "unclear") return tag("inactive-tag", "", "RECORD UNCLEAR");
   if (!m.active) return tag("inactive-tag", "", "INACTIVE");
   if (isRejoining(m)) return tag("prob-tag", gold, "REJOINING");
   if (m.probation) return tag("prob-tag", "", "PROBATION");
@@ -1856,12 +1897,22 @@ function renderMemberDetail() {
   var safeNm = esc(m.name).replace(/'/g, "\\'");
   var canReinstate = (userRole === "admin" || userRole === "sectionAdmin");
   var actions = "";
+  var stateNote = "";
   if (!m.active && canReinstate) {
     // Hiatus is a planned break — reactivation returns them to active with no
     // probation, so it must not use the returning-member reinstate route.
-    actions += isOnHiatus(m)
-      ? '<button class="btn btn-primary" style="flex:1;padding:9px 14px;font-size:12.5px" onclick="epReactivate(\'' + safeNm + '\')">Reactivate</button>'
-      : '<button class="btn btn-primary" style="flex:1;padding:9px 14px;font-size:12.5px" onclick="adminReinstateMember(\'' + safeNm + '\')">Reinstate member</button>';
+    var mst = m.membershipState || (isOnHiatus(m) ? "hiatus" : "removed");
+    if (mst === "hiatus") {
+      actions += '<button class="btn btn-primary" style="flex:1;padding:9px 14px;font-size:12.5px" onclick="rosterMemberAct(\'' + safeNm + '\',\'reactivate\')">Reactivate</button>';
+    } else if (mst === "unpaid") {
+      stateNote = 'Paused by the Treasurer for an unpaid subscription. It lifts by itself when they pay, pay part, or get a commitment approved.';
+    } else if (mst === "unclear") {
+      stateNote = 'The sheets disagree about this record: the Members sheet says Inactive, Member Details doesn\u2019t. '
+        + (isFullAdmin() ? 'Settle it in Edit profile, or under Requests \u2192 Membership records to tidy.' : 'A full admin can settle it.');
+    } else {
+      actions += '<button class="btn btn-primary" style="flex:1;padding:9px 14px;font-size:12.5px" onclick="rosterMemberAct(\'' + safeNm + '\',\'probation\')">Reinstate \u00b7 probation</button>'
+              +  '<button class="btn btn-secondary" style="flex:1;padding:9px 14px;font-size:12.5px" onclick="rosterMemberAct(\'' + safeNm + '\',\'active\')">Reinstate \u00b7 active</button>';
+    }
   }
   if (isFullAdmin()) {
     actions += '<button class="btn btn-secondary" style="flex:1;padding:9px 14px;font-size:12.5px" onclick="showEditProfile(\'' + safeNm + '\')">Edit profile</button>';
@@ -1870,10 +1921,11 @@ function renderMemberDetail() {
     actions += '<button class="btn btn-green" style="flex:1;padding:9px 14px;font-size:12.5px" onclick="prefillReward(\'' + safeNm + '\')">Award reward</button>';
     actions += '<button class="btn btn-crimson" style="flex:1;padding:9px 14px;font-size:12.5px" onclick="prefillOffense(\'' + safeNm + '\')">Record offense</button>';
   }
-  if (isLocked()) actions = "";   // view-only / archived year: roster detail reports, never acts
+  if (isLocked()) { actions = ""; stateNote = ""; }   // view-only / archived year: roster detail reports, never acts
   var info = memberInfoSection(m);
   h += info;
-  if (actions) h += '<div style="display:flex;gap:8px' + (info ? ';margin-top:14px' : '') + '">' + actions + '</div>';
+  if (stateNote) h += '<div class="md-state-note"' + (info ? ' style="margin-top:14px"' : '') + '>' + esc(stateNote) + '</div>';
+  if (actions) h += '<div id="mdActs" class="ux-acts" style="display:flex;gap:8px;flex-wrap:wrap' + (info || stateNote ? ';margin-top:14px' : '') + '">' + actions + '</div>';
   h += '</div>';
   c.innerHTML = h;
   fitMemberDetailPane();
@@ -2141,6 +2193,7 @@ function epMembershipSection(m, d) {
     rejoining:       ['prob-tag', 'background:var(--gold-100);color:var(--gold-700)', 'REJOINING'],
     hiatus:          ['prob-tag', 'background:var(--gold-100);color:var(--gold-700)', 'ON HIATUS'],
     unpaid:          ['inactive-tag', '', 'PAUSED \u00b7 SUBSCRIPTION'],
+    unclear:         ['inactive-tag', '', 'RECORD UNCLEAR'],
     failedProbation: ['inactive-tag', '', 'PROBATION FAILED'],
     removed:         ['inactive-tag', '', 'INACTIVE']
   };
@@ -2155,7 +2208,9 @@ function epMembershipSection(m, d) {
     +     '<div class="ms-now"><span class="lbl">CURRENTLY</span>' + badge + '</div>'
     +   '</div>';
 
-  var hint = state === 'unpaid'
+  var hint = state === 'unclear'
+    ? 'The two sheets disagree: the Members sheet says <b>' + esc(ms.membersStatus || 'Inactive') + '</b>, Member Details says <b>' + esc(ms.detailRaw || detail || '\u2014') + '</b>. Probably changed by hand in one of them. Say which is true and the app updates both.'
+    : state === 'unpaid'
     ? 'Paused by the Treasurer for an unpaid subscription — off the register, like a hiatus. It lifts by itself when they pay, pay part, or the Treasurer approves a commitment. The Treasurer can also bring them back from Subscriptions.'
     : state === 'hiatus'
     ? 'On an approved break — absences aren’t counted against them. Reactivating returns them to active, <b>no probation</b>.'
@@ -2182,6 +2237,17 @@ function epMembershipSection(m, d) {
       +  '</div>';
   }
 
+  // Records the two sheets disagree on (or spell oddly): the same choices as Requests → records to tidy.
+  if (ms.tidy && ms.tidy.choices && ms.tidy.choices.length) {
+    if (state !== 'unclear') h += '<div class="ms-hint ms-tidy-msg">' + esc(ms.tidy.message || '') + '</div>';
+    h += '<div class="ms-acts ux-acts" id="epTidyActs">';
+    ms.tidy.choices.forEach(function (c) {
+      var d = TIDY_CHOICES[c] || [c, ''];
+      h += '<button class="btn ' + (c === 'removed' ? 'btn-crimson' : c === 'fix' ? 'btn-secondary' : 'btn-primary') + '" title="' + esc(d[1]) + '" onclick="epTidy(\'' + nm + '\',\'' + c + '\')">' + esc(d[0]) + '</button>';
+    });
+    h += '</div>';
+  }
+
   var btns = '';
   if (can.setHiatus)            btns += '<button class="btn btn-secondary" onclick="epSetHiatus(\'' + nm + '\')">Set on hiatus</button>';
   if (can.remove)               btns += '<button class="btn btn-crimson" onclick="epSetInactive(\'' + nm + '\')">Remove / set inactive</button>';
@@ -2190,7 +2256,7 @@ function epMembershipSection(m, d) {
     var only = (can.reinstateProbation && can.reinstateActive) ? '' : (can.reinstateActive ? 'active' : 'probation');
     btns += '<button class="btn btn-primary" onclick="epReinstate(\'' + nm + '\'' + (only ? ",'" + only + "'" : '') + ')">Reinstate</button>';
   }
-  if (btns) h += '<div class="ms-acts">' + btns + '</div>';
+  if (btns) h += '<div class="ms-acts ux-acts" id="epMsActs">' + btns + '</div>';
 
   // A paused member has no action here (the Treasurer lifts it), so there's nothing to "take effect".
   return h + (state === 'unpaid' ? '' : '<div class="ms-foot">Takes effect immediately — separate from Save changes.</div>') + '</div>';
@@ -2203,29 +2269,36 @@ function epMsReason() {
 // After any membership change, reload the edit screen so the status block reflects
 // the new state, and refresh the roster behind it.
 function epMsDone(name, msg) {
-  showToast(msg, 'success');
+  if (msg) showToast(msg, 'success');
   refreshMemberList();
   showEditProfile(name);
 }
 function epMsFail(e) { showToast('Failed: ' + ((e && e.message) || 'unknown error'), 'error'); }
+// Every membership action: the buttons turn into "Saving…", then the outcome, then the
+// screen repaints with the new state (§15a).
+function epMsRun(name, actsId, busy, run, line, toast) {
+  uxPaneAct({ key: 'epMs:' + name, actsId: actsId, busy: busy,
+    call: function (ok, fail) { run(google.script.run.withSuccessHandler(ok).withFailureHandler(fail)); },
+    done: function (r) { return { line: typeof line === 'function' ? line(r) : line, toast: typeof toast === 'function' ? toast(r) : toast }; },
+    refresh: function () { epMsDone(name); } });
+}
 
 function epSetHiatus(name) {
   if (roBlock()) return;
   if (!confirm('Set ' + name + ' on hiatus? Absences stop counting while they\'re on an approved break.')) return;
-  google.script.run.withSuccessHandler(function () { epMsDone(name, name + ' set on hiatus.'); })
-    .withFailureHandler(epMsFail).adminSetMemberOnHiatus(name, epMsReason());
+  var why = epMsReason();
+  epMsRun(name, 'epMsActs', 'Saving\u2026', function (run) { run.adminSetMemberOnHiatus(name, why); }, 'On hiatus from today', name + ' set on hiatus.');
 }
 function epReactivate(name) {
   if (roBlock()) return;
   if (!confirm('Reactivate ' + name + '? They return to active with no probation.')) return;
-  google.script.run.withSuccessHandler(function () { epMsDone(name, name + ' reactivated.'); })
-    .withFailureHandler(epMsFail).adminReactivateFromHiatus(name);
+  epMsRun(name, 'epMsActs', 'Reactivating\u2026', function (run) { run.adminReactivateFromHiatus(name); }, 'Active again \u00b7 no probation', name + ' reactivated.');
 }
 function epSetInactive(name) {
   if (roBlock()) return;
   if (!confirm('Set ' + name + ' inactive? They lose access and must rejoin to return. History and points are kept.')) return;
-  google.script.run.withSuccessHandler(function () { epMsDone(name, name + ' set inactive.'); })
-    .withFailureHandler(epMsFail).adminSetMemberInactive(name, epMsReason());
+  var why = epMsReason();
+  epMsRun(name, 'epMsActs', 'Saving\u2026', function (run) { run.adminSetMemberInactive(name, why); }, 'Set inactive', name + ' set inactive.');
 }
 function epReinstate(name, forced) {
   if (roBlock()) return;
@@ -2235,9 +2308,16 @@ function epReinstate(name, forced) {
     ? 'Reinstate ' + name + ' straight to active, with no probation?'
     : 'Reinstate ' + name + ' on a fresh re-entry probation?';
   if (!confirm(msg)) return;
-  google.script.run.withSuccessHandler(function () {
-    epMsDone(name, name + (mode === 'active' ? ' reinstated as active.' : ' reinstated \u2014 re-entry probation started.'));
-  }).withFailureHandler(epMsFail).adminReinstateMember(name, mode);
+  epMsRun(name, 'epMsActs', 'Reinstating\u2026', function (run) { run.adminReinstateMember(name, mode); },
+    function (r) { return r.mode === 'active' ? 'Active again \u00b7 no probation' : 'Rejoining \u00b7 re-entry probation started'; },
+    function (r) { return name + (r.mode === 'active' ? ' reinstated as active.' : ' reinstated \u2014 re-entry probation started.'); });
+}
+function epTidy(name, choice) {
+  if (roBlock()) return;
+  if (choice === 'removed' && !confirm('Mark ' + name + ' as removed? To come back they send a rejoin request and serve a re-entry probation.')) return;
+  if (choice === 'active' && !confirm('Put ' + name + ' back on the register as active, with no probation?')) return;
+  epMsRun(name, 'epTidyActs', 'Saving\u2026', function (run) { run.resolveMembershipIssue(name, choice); },
+    function (r) { return r.did || 'Saved'; }, function (r) { return name + ': ' + (r.did || 'saved') + '.'; });
 }
 
 // ─── ADD-MEMBER PREVIEW ───────────────────────────────────────────────────
@@ -2485,8 +2565,10 @@ function prefillReward(name) {
 
 function loadRewardLog() {
   if (!google.script.run || typeof google.script.run.getRewardList !== "function") { renderRewardLog(); return; }
-  google.script.run.withSuccessHandler(function (list) { rewardLog = list || []; renderRewardLog(); })
-    .withFailureHandler(function () { rewardLog = []; renderRewardLog(); })
+  var c = document.getElementById("rewardLogContent");
+  if (c) { if (!rewardLogFetched) c.innerHTML = logLoadingHtml("rewards"); else logUpdating("rewardLogContent"); }
+  google.script.run.withSuccessHandler(function (list) { rewardLogFetched = true; rewardLog = list || []; renderRewardLog(); })
+    .withFailureHandler(function () { rewardLogFetched = true; rewardLog = []; renderRewardLog(); })
     .getRewardList();
 }
 
@@ -2566,11 +2648,21 @@ function submitReward() {
   }).addReward(date, name, category, desc, points);
 }
 
+// First open: a spinner until the log arrives (never "No offenses" before it's known).
+// Later opens: the last copy, marked "Updating…", until the fresh one paints.
+var offenseLogFetched = false, rewardLogFetched = false;
+function logLoadingHtml(what) { return '<div class="loading"><div class="spinner"></div><div>Loading ' + what + '\u2026</div></div>'; }
+function logUpdating(id) {
+  var c = document.getElementById(id); if (!c || c.querySelector(".ux-sync")) return;
+  c.insertAdjacentHTML("afterbegin", '<div class="ux-sync" role="status"><span class="ux-spin" aria-hidden="true"></span>Updating\u2026</div>');
+}
 function loadOffenseLog() {
   // getOffenseList() is management-only — it throws for reps and members.
   if (!isManagement()) { offenseLog = []; renderOffenseLog(); return; }
-  google.script.run.withSuccessHandler(function (log) { offenseLog = log || []; renderOffenseLog(); })
-    .withFailureHandler(function () { offenseLog = []; renderOffenseLog(); })
+  var c = document.getElementById("offenseLogContent");
+  if (c) { if (!offenseLogFetched) c.innerHTML = logLoadingHtml("the conduct log"); else logUpdating("offenseLogContent"); }
+  google.script.run.withSuccessHandler(function (log) { offenseLogFetched = true; offenseLog = log || []; renderOffenseLog(); })
+    .withFailureHandler(function () { offenseLogFetched = true; offenseLog = []; renderOffenseLog(); })
     .getOffenseList();
 }
 var offenseLog = [];
@@ -2807,12 +2899,12 @@ function statusShortLabel(st) {
        : esc(st);
 }
 
-// A session stays "current" for an hour after it starts, so the deadline-passed
+// A session stays "current" for two hours after it starts, so the deadline-passed
 // card holds on that session (and keeps offering the emergency route) instead of
 // jumping to the next one the moment 6:00 PM ticks over.
 // Next-session card on the My Attendance dashboard.
 // Fed from getUpcomingSessions(), which keeps a session on the card for
-// SESSION_GRACE_MINUTES (60) after it starts and marks those entries withinGrace /
+// SESSION_GRACE_MINUTES (120) after it starts and marks those entries withinGrace /
 // graceEndsAt. The server sends the session we should show, so the client does no
 // grace arithmetic of its own — take the first dated entry.
 var myAttNextInfo = null, myAttNextFetched = false;
@@ -3352,6 +3444,8 @@ function renderProfile() {
       + '</div>'
       // Subscription card (§14b): painted from the cached copy, refreshed by loadMySubscription().
       + (noRecord ? '' : '<div id="mySubsCard">' + (mySubs ? mySubsCardHtml(mySubs) : (isMemberAccount() && !mySubsMissing ? mySubsSkeletonHtml() : '')) + '</div>')
+      // Hiatus / leaving, asked for here and approved by an admin (§15d).
+      + (noRecord ? '' : '<div id="myMembershipCard">' + myMembershipCardHtml(p.membership) + '</div>')
       + appearanceRowHtml()
       + '<div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--paper-200)">'
       +   '<button class="btn btn-secondary btn-block" onclick="signOut()" style="color:var(--crimson-600)">Sign out</button>'
@@ -3464,31 +3558,29 @@ function approveSectionTransfer(rowIndex, memberName) {
   if (inFlight["decide:" + rowIndex]) return;
   var note = getReviewNote("Optional note (leave blank for none):");
   if (note === null) return;
-  var done = beginDecision(rowIndex); if (!done) return;
-  google.script.run.withSuccessHandler(function () { done(); showToast((memberName || "Member") + "\u2019s transfer approved.", "success"); selectedApologyIdx = null; loadApologyQueue(); })
-    .withFailureHandler(function (e) { done(); showToast(serverError(e), "error"); })
-    .approveSectionTransfer(rowIndex, memberName);
+  reqDecide(rowIndex, "Approving\u2026", function (ok, fail) {
+    google.script.run.withSuccessHandler(ok).withFailureHandler(fail).approveSectionTransfer(rowIndex, memberName);
+  }, function () { return { line: "Transfer approved", toast: (memberName || "Member") + "\u2019s transfer approved.", status: "APPROVED" }; });
 }
 function approveCourseDetailsChange(rowIndex, memberName) {
   if (roBlock()) return;
-  var done = beginDecision(rowIndex); if (!done) return;
-  google.script.run.withSuccessHandler(function () { done(); showToast((memberName || "Member") + "\u2019s academic details updated.", "success"); selectedApologyIdx = null; loadApologyQueue(); })
-    .withFailureHandler(function (e) { done(); showToast(serverError(e), "error"); })
-    .approveCourseDetailsChange(rowIndex, memberName);
+  reqDecide(rowIndex, "Approving\u2026", function (ok, fail) {
+    google.script.run.withSuccessHandler(ok).withFailureHandler(fail).approveCourseDetailsChange(rowIndex, memberName);
+  }, function () { return { line: "Academic details updated", toast: (memberName || "Member") + "\u2019s academic details updated.", status: "APPROVED" }; });
 }
 function approveNameChange(rowIndex, memberName) {
   if (roBlock()) return;
   var note = getReviewNote("Optional note (leave blank for none):");
   if (note === null) return;
-  var done = beginDecision(rowIndex); if (!done) return;
-  google.script.run.withSuccessHandler(function () { done(); showToast("Name change approved.", "success"); selectedApologyIdx = null; loadApologyQueue(); })
-    .withFailureHandler(function (e) { done(); showToast(serverError(e), "error"); })
-    .approveNameChange(rowIndex, memberName);
+  reqDecide(rowIndex, "Approving\u2026", function (ok, fail) {
+    google.script.run.withSuccessHandler(ok).withFailureHandler(fail).approveNameChange(rowIndex, memberName);
+  }, function () { return { line: "Name changed", toast: "Name change approved.", status: "APPROVED" }; });
 }
 
 // Request sub-line for the apology/requests queue (handles non-dated request types)
 function apologySubLine(a) {
-  if (a.type === "Section Transfer" || a.type === "Name Change" || a.type === "Course Details") return "REQUEST";
+  if (a.type === "Section Transfer" || a.type === "Name Change" || a.type === "Course Details" || a.type === "Leave Request") return "REQUEST";
+  if (a.type === "Hiatus Request") return a.returnBy ? "BACK BY " + fmtDayMonUpper(a.returnBy) : "REQUEST";
   if (a.endDate) return formatDateDisplay(a.date) + " \u2192 " + formatDateDisplay(a.endDate);
   return a.date ? formatDateDisplay(a.date) : "REQUEST";
 }
@@ -3740,12 +3832,14 @@ function beginAction(key, els, busyLabel) {
 // The backend's own message, minus the "Exception: " prefix Apps Script adds.
 function serverError(e) {
   var m = String((e && e.message) || e || "").replace(/^(Exception|Error):\s*/i, "").trim();
+  if (navigator.onLine === false) return "You\u2019re offline. Check your connection, then try again.";
+  if (/NetworkError|HTTP 0\b|Failed to fetch|connection failure/i.test(m)) return "The connection dropped before the server answered. Check your internet, then try again.";
   return m || "The server didn\u2019t respond. Try again.";
 }
 // Every Approve / Reject / Decline / Revoke button for one queue row, so deciding
 // a row locks all of its buttons, not just the one clicked.
 function decisionButtons(rowIndex) {
-  var re = new RegExp("^(nyApprove|nyReject|adminApprove|adminReject|adminRevoke|adminApproveRestart|approveRejoin|approveSectionTransfer|approveNameChange|approveCourseDetailsChange)\\((?:'(?:[^'\\\\]|\\\\.)*',)?" + rowIndex + "[,)]");
+  var re = new RegExp("^(nyApprove|nyReject|adminApprove|adminReject|adminRevoke|adminApproveRestart|approveRejoin|approveSectionTransfer|approveNameChange|approveCourseDetailsChange|approveMembershipRequestNow)\\((?:'(?:[^'\\\\]|\\\\.)*',)?" + rowIndex + "[,)]");
   return [].filter.call(document.querySelectorAll("button[onclick]"), function (b) { return re.test(b.getAttribute("onclick") || ""); });
 }
 function beginDecision(rowIndex) {
@@ -4369,12 +4463,13 @@ function renderRequestsTab() {
   if (activeTab === "requests") placeYearSwitch();
   renderReinstateFlags();
   renderProbationOutcomeFlags();
+  renderMembershipIssues();
 }
 function initRequestsTab() {
   requestsTabLoaded = true;
   renderRequestsTab();
   // Reinstatement + probation-correction flags describe the live year only.
-  if (!isArchiveView()) { loadReinstatementFlags(); loadProbationOutcomeFlags(); }
+  if (!isArchiveView()) { loadReinstatementFlags(); loadProbationOutcomeFlags(); loadMembershipIssues(); }
   if (typeof loadApologyQueue === "function") loadApologyQueue();
 }
 // When the Requests tab is live, refresh its chrome there; else fall back to the legacy view shell.
@@ -4604,27 +4699,29 @@ function closeSession() {
 function exportThisSession(fmt) {
   if (!sessCurrent) return;
   var d = sessCurrent, who = exportWho.session;
+  var done = xpBusy("exportThisSession", fmt); if (!done) return;
   if (fmt === "pdf") {
-    serverCall("exportSessionPDF", [d.date, d.sessionKey, who], openPrintHTML,
-      function (e) { showToast("Export failed: " + serverError(e), "error"); });
+    serverCall("exportSessionPDF", [d.date, d.sessionKey, who], function (h) { done(); openPrintHTML(h); },
+      function (e) { done(); showToast("Export failed: " + serverError(e), "error"); });
     return;
   }
   serverCall("exportSessionCSV", [d.date, d.sessionKey, who],
-    function (csv) { downloadCSV_(csv, "session-" + d.date + exportWhoSuffix("session") + ".csv"); },
-    function (e) { showToast("Export failed: " + serverError(e), "error"); });
+    function (csv) { done(); downloadCSV_(csv, "session-" + d.date + exportWhoSuffix("session") + ".csv"); },
+    function (e) { done(); showToast("Export failed: " + serverError(e), "error"); });
 }
 
 // The sessions list (summary rows, no status filter) — CSV or PDF.
 function exportSessionsList(fmt) {
   var filters = (typeof sessGetFilters === "function") ? sessGetFilters() : { range: "month", section: "All", type: "all" };
+  var done = xpBusy("exportSessionsList", fmt); if (!done) return;
   if (fmt === "pdf") {
-    serverCall("exportSessionsListPDF", [filters], openPrintHTML,
-      function (e) { showToast("Export failed: " + serverError(e), "error"); });
+    serverCall("exportSessionsListPDF", [filters], function (h) { done(); openPrintHTML(h); },
+      function (e) { done(); showToast("Export failed: " + serverError(e), "error"); });
     return;
   }
   serverCall("exportSessionsListCSV", [filters],
-    function (csv) { downloadCSV_(csv, (ACTIVE_YEAR ? "sessions-" + ACTIVE_YEAR.replace("/", "-") : "sessions") + ".csv"); },
-    function (e) { showToast("Export failed: " + e.message, "error"); });
+    function (csv) { done(); downloadCSV_(csv, (ACTIVE_YEAR ? "sessions-" + ACTIVE_YEAR.replace("/", "-") : "sessions") + ".csv"); },
+    function (e) { done(); showToast("Export failed: " + serverError(e), "error"); });
 }
 
 // ---------- GROUP DASHBOARD ----------
@@ -6382,14 +6479,14 @@ function updateApolConfirm() {
     if (conf)  conf.className = "apol-confirm";
     if (mark)  mark.textContent = "\u2713";
     if (title) title.textContent = "Timing is checked when you submit.";
-    if (body)  body.innerHTML = "Before the 4\u00a0PM cut-off on the day it auto-accepts as <strong>" + esc(type) + "&nbsp;\u00b7&nbsp;Excused</strong>. After that it counts as Unexcused.";
+    if (body)  body.innerHTML = "Sent before that session\u2019s apology deadline, it auto-accepts as <strong>" + esc(type) + "&nbsp;\u00b7&nbsp;Excused</strong>. After the deadline it\u2019s a late submission: an admin decides, and until then it counts as Unexcused.";
     return;
   }
   if (info.deadlinePassed) {
     if (conf)  conf.className = "apol-confirm passed";
     if (mark)  mark.textContent = "!";
     if (title) title.textContent = "This session is past the cut-off.";
-    if (body)  body.innerHTML = "Submitted now, it will be counted as <strong>Unexcused</strong> \u2014 points are still deducted.";
+    if (body)  body.innerHTML = "Sent now, it\u2019s a late submission. An admin decides, and unless they approve it the session counts as <strong>Unexcused</strong>. Kept away by a genuine emergency? Use the emergency route instead.";
   } else {
     if (conf)  conf.className = "apol-confirm";
     if (mark)  mark.textContent = "\u2713";
@@ -6724,10 +6821,9 @@ function adminApprove(rowIndex) {
   if (roBlock()) return;
   var note = getReviewNote("Optional note (leave blank for none):");
   if (note === null) return;
-  var done = beginDecision(rowIndex); if (!done) return;
-  google.script.run.withSuccessHandler(function (r) {
-    done();
-    r = r || {};
+  reqDecide(rowIndex, "Approving\u2026", function (ok, fail) {
+    google.script.run.withSuccessHandler(ok).withFailureHandler(fail).approveApology(rowIndex, note || "");
+  }, function (r) {
     // Approval now cascades backwards: past registers get excused, the automatic
     // 3-AU offenses they caused are re-checked, and a removal that no longer holds
     // is flagged for an admin. Say all of it in the toast.
@@ -6741,70 +6837,81 @@ function adminApprove(rowIndex) {
     // e.g. for an emergency approved before the register was marked.
     var msg = parts.join(" \u00b7 ") + ".";
     if (r.backfillNote) msg += " " + String(r.backfillNote);
-    showToast(msg, "success");
-    selectedApologyIdx = null;
-    loadApologyQueue();
-    loadReinstatementFlags();
-    loadProbationOutcomeFlags();
-  })
-    .withFailureHandler(function (e) { done(); showToast(serverError(e), "error"); })
-    .approveApology(rowIndex, note || "");
+    return { line: parts.join(" \u00b7 "), toast: msg, status: "APPROVED",
+             after: function () { loadReinstatementFlags(); loadProbationOutcomeFlags(); } };
+  });
 }
 
 function adminReject(rowIndex) {
   if (roBlock()) return;
-  var note = getReviewNote("Reason for rejection:");
+  var a = apologyQueue[apqIndexOfRow(rowIndex)] || {};
+  var isReq = a.kind === "request";
+  var note = getReviewNote(isReq ? "Reason for declining (optional):" : "Reason for rejection:");
   if (note === null) return;
-  var done = beginDecision(rowIndex); if (!done) return;
-  google.script.run.withSuccessHandler(function (r) {
-    done(); r = r || {};
-    var msg = "Apology " + String(r.newStatus || "rejected").toLowerCase() + ".";
-    if (r.cascaded > 0) msg += " " + r.cascaded + " attendance record(s) updated.";
-    showToast(msg, "success"); selectedApologyIdx = null; loadApologyQueue();
-  }).withFailureHandler(function (e) { done(); showToast(serverError(e), "error"); })
-    .rejectApology(rowIndex, note || "");
+  reqDecide(rowIndex, isReq ? "Declining\u2026" : "Rejecting\u2026", function (ok, fail) {
+    google.script.run.withSuccessHandler(ok).withFailureHandler(fail).rejectApology(rowIndex, note || "");
+  }, function (r) {
+    var word = isReq ? "Declined" : (r.newStatus === "Revoked" ? "Revoked" : "Rejected");
+    var line = word + (r.cascaded > 0 ? " \u00b7 " + r.cascaded + " attendance record" + (r.cascaded === 1 ? "" : "s") + " updated" : "")
+             + (r.emailed ? " \u00b7 member emailed" : "");
+    return { tone: "bad", line: line, toast: (isReq ? (a.type || "Request") : "Apology") + " " + word.toLowerCase() + ".", status: word.toUpperCase() };
+  });
 }
 
 function adminRevoke(rowIndex) {
   if (roBlock()) return;
   var note = prompt("Reason for revoking:");
   if (note === null) return;
-  var done = beginDecision(rowIndex); if (!done) return;
-  google.script.run.withSuccessHandler(function (r) {
-    done(); r = r || {};
-    var msg = "Apology revoked.";
-    if (r.cascaded > 0) msg += " " + r.cascaded + " attendance record(s) updated.";
-    showToast(msg, "success"); loadApologyQueue();
-  }).withFailureHandler(function (e) { done(); showToast(serverError(e), "error"); })
-    .rejectApology(rowIndex, note || "");
+  reqDecide(rowIndex, "Revoking\u2026", function (ok, fail) {
+    google.script.run.withSuccessHandler(ok).withFailureHandler(fail).rejectApology(rowIndex, note || "");
+  }, function (r) {
+    var line = "Revoked" + (r.cascaded > 0 ? " \u00b7 " + r.cascaded + " attendance record" + (r.cascaded === 1 ? "" : "s") + " updated" : "");
+    return { tone: "bad", line: line, toast: "Apology revoked.", status: "REVOKED" };
+  });
 }
 
 function adminApproveRestart(memberName, rowIndex) {
   if (roBlock()) return;
   if (!confirm("Approve probation restart for " + memberName + "? This resets their probation with today as the start date.")) return;
-  var done = beginDecision(rowIndex); if (!done) return;
-  google.script.run.withSuccessHandler(function (r) {
-    showToast(r.name + "'s probation restarted.", "success");
-    google.script.run.withSuccessHandler(function () { done(); loadApologyQueue(); })
-      .withFailureHandler(function (e) { done(); showToast(serverError(e), "error"); loadApologyQueue(); })
-      .approveApology(rowIndex, "Restart approved");
-  }).withFailureHandler(function (e) { done(); showToast(serverError(e), "error"); })
-    .approveProbationRestart(memberName);
+  reqDecide(rowIndex, "Restarting\u2026", function (ok, fail) {
+    google.script.run.withSuccessHandler(function (r) {
+      google.script.run.withSuccessHandler(function () { ok(r); }).withFailureHandler(fail).approveApology(rowIndex, "Restart approved");
+    }).withFailureHandler(fail).approveProbationRestart(memberName);
+  }, function (r) {
+    return { line: "Probation restarted from today", toast: (r.name || memberName) + "\u2019s probation restarted.", status: "APPROVED" };
+  });
 }
 
 // Rejoin: approve a returning member's request from the queue. The member re-enters
 // a fresh re-entry probation; approveRejoin also stamps the request row Approved.
 function approveRejoin(rowIndex, memberName) {
   if (roBlock()) return;
-  if (!confirm("Approve " + memberName + "'s rejoin request? They return on a fresh re-entry probation.")) return;
-  var done = beginDecision(rowIndex); if (!done) return;
-  google.script.run.withSuccessHandler(function () {
-    done();
-    showToast(memberName + " reinstated \u2014 re-entry probation started.", "success");
-    selectedApologyIdx = null;
-    loadApologyQueue();
-  }).withFailureHandler(function (e) { done(); showToast(serverError(e), "error"); })
-    .approveRejoin(rowIndex, memberName);
+  var a = apologyQueue[apqIndexOfRow(rowIndex)] || {};
+  if (!confirm(a.memberState === "hiatus"
+      ? "Approve " + memberName + "'s request? They're on hiatus, so they come straight back to active, with no probation."
+      : "Approve " + memberName + "'s rejoin request? They return on a fresh re-entry probation.")) return;
+  reqDecide(rowIndex, "Approving\u2026", function (ok, fail) {
+    google.script.run.withSuccessHandler(ok).withFailureHandler(fail).approveRejoin(rowIndex, memberName);
+  }, function (r) {
+    var back = r.mode === "active";
+    return { line: back ? "Back from hiatus \u00b7 active, no probation" : "Rejoining \u00b7 re-entry probation started",
+             toast: memberName + (back ? " is active again, with no probation." : " reinstated \u2014 re-entry probation started."), status: "APPROVED",
+             after: function () { if (memberListData && memberListData.length) refreshMemberList(); } };
+  });
+}
+// Hiatus / leaving requests (§15d): approving changes the membership today and emails the member.
+function approveMembershipRequestNow(rowIndex, memberName, kind) {
+  if (roBlock()) return;
+  if (kind === "leave" && !confirm("Approve " + memberName + "'s request to leave? Their membership becomes inactive today.")) return;
+  var note = getReviewNote("Optional note to " + memberName + " (leave blank for none):");
+  if (note === null) return;
+  reqDecide(rowIndex, "Approving\u2026", function (ok, fail) {
+    google.script.run.withSuccessHandler(ok).withFailureHandler(fail).approveMembershipRequest(rowIndex, memberName, note || "");
+  }, function (r) {
+    var line = (kind === "hiatus" ? "On hiatus from today" : "Left \u00b7 membership inactive") + (r.emailed ? " \u00b7 member emailed" : "");
+    return { line: line, toast: memberName + (kind === "hiatus" ? " is on hiatus." : " has left the Chorale."), status: "APPROVED",
+             after: function () { if (memberListData && memberListData.length) refreshMemberList(); } };
+  });
 }
 
 // ─── REINSTATEMENT FLAGS ──────────────────────────────────────────────────
@@ -6827,10 +6934,11 @@ function renderReinstateFlags() {
   el.style.display = "";
   var h = '<div class="stat-card" style="padding:16px 18px;margin-bottom:18px">'
         +   '<div class="eyebrow">FLAGGED FOR REINSTATEMENT \u00b7 ' + reinstateFlags.length + '</div>'
-        +   '<p style="font-size:12.5px;color:var(--ink-600);line-height:1.5;margin:6px 0 4px">Their removal no longer holds \u2014 the absences behind it have since been excused. Reinstating stays your call.</p>';
+        +   '<p style="font-size:12.5px;color:var(--ink-600);line-height:1.5;margin:6px 0 4px">They were removed for three unexcused absences, and some of those absences have since been excused.'
+        +   (isLocked() ? '' : ' Reinstating stays your call; Keep removed takes the flag away.') + '</p>';
   for (var i = 0; i < reinstateFlags.length; i++) {
-    var f = reinstateFlags[i], safe = String(f.name).replace(/'/g, "\\'");
-    h += '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;padding:12px 0 0;margin-top:11px;border-top:1px solid var(--paper-200)">'
+    var f = reinstateFlags[i], safe = String(f.name).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    h += '<div class="ux-row" id="rfRow' + i + '" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;padding:12px 0 0;margin-top:11px;border-top:1px solid var(--paper-200)">'
       +    '<div style="flex:1;min-width:180px">'
       +      '<div style="font-size:13px;font-weight:600;color:var(--ink)">' + esc(f.name) + '</div>'
       +      '<div style="font-family:var(--f-mono);font-size:10px;letter-spacing:.06em;color:var(--ink-500);margin-top:4px">'
@@ -6838,43 +6946,59 @@ function renderReinstateFlags() {
       +      '</div>'
       +      '<div style="font-size:12px;color:var(--ink-600);line-height:1.45;margin-top:6px">' + esc(f.reason || "") + '</div>'
       +    '</div>'
-      +    '<div style="display:flex;gap:6px;flex-wrap:wrap">'
-      +      '<button class="btn-export" onclick="reinstateFlagged(\'' + safe + '\',\'probation\')">Reinstate \u00b7 probation</button>'
-      +      '<button class="btn-export" onclick="reinstateFlagged(\'' + safe + '\',\'active\')">Reinstate \u00b7 active</button>'
+      +    '<div class="ux-acts" style="display:flex;gap:6px;flex-wrap:wrap">'
+      +      '<button class="btn-export" onclick="reinstateFlagged(\'' + safe + '\',\'probation\',' + i + ')">Reinstate \u00b7 probation</button>'
+      +      '<button class="btn-export" onclick="reinstateFlagged(\'' + safe + '\',\'active\',' + i + ')">Reinstate \u00b7 active</button>'
+      +      '<button class="btn-export rf-keep" onclick="keepRemovedFlagged(\'' + safe + '\',' + i + ')">Keep removed</button>'
       +    '</div>'
       + '</div>';
   }
   el.innerHTML = h + '</div>';
 }
 
-function reinstateFlagged(name, mode) {
+function reinstateFlagged(name, mode, i) {
   if (roBlock()) return;
   if (!confirm("Reinstate " + name + (mode === "active"
       ? " as active, with no probation?"
       : " on a fresh re-entry probation?"))) return;
-  var safeSel = String(name).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-  var btns = [].filter.call(document.querySelectorAll('#reinstateFlagsPanel button[onclick]'), function (b) { return b.getAttribute("onclick").indexOf("('" + safeSel + "'") !== -1; });
-  var done = beginAction("reinstate:" + name, btns); if (!done) return;
-  google.script.run.withSuccessHandler(function () {
-    done();
-    showToast(name + (mode === "active" ? " reinstated as active." : " reinstated \u2014 re-entry probation started."), "success");
-    loadReinstatementFlags();
-    if (activeTab === "members" && typeof refreshMemberList === "function") refreshMemberList();
-  }).withFailureHandler(function (e) { done(); showToast(serverError(e), "error"); })
-    .adminReinstateMember(name, mode);
+  uxRowAct({ key: "reinstate:" + name, rowId: "rfRow" + i, panelId: "reinstateFlagsPanel", busy: "Reinstating\u2026",
+    call: function (ok, fail) { google.script.run.withSuccessHandler(ok).withFailureHandler(fail).adminReinstateMember(name, mode); },
+    done: function (r) {
+      var active = r.mode === "active";
+      return { line: active ? "Active again \u00b7 no probation" : "Rejoining \u00b7 re-entry probation started",
+               toast: name + (active ? " reinstated as active." : " reinstated \u2014 re-entry probation started.") };
+    },
+    refresh: function () { loadReinstatementFlags(); if (memberListData && memberListData.length) refreshMemberList(); } });
+}
+function keepRemovedFlagged(name, i) {
+  if (!confirm("Keep " + name + " removed? The flag goes away. You can still reinstate them from the Members tab.")) return;
+  uxRowAct({ key: "reinstate:" + name, rowId: "rfRow" + i, panelId: "reinstateFlagsPanel", busy: "Saving\u2026",
+    call: function (ok, fail) { google.script.run.withSuccessHandler(ok).withFailureHandler(fail).dismissReinstatementFlag(name, ""); },
+    done: function () { return { tone: "muted", line: "Removal stands" }; },
+    refresh: function () { loadReinstatementFlags(); } });
 }
 
-// Reinstate: the direct admin route from the Members tab (no request needed).
-// Mode is explicit — this route always applies a fresh re-entry probation.
-function adminReinstateMember(memberName) {
-  if (roBlock()) return;
-  if (!confirm("Reinstate " + memberName + "? They return on a fresh re-entry probation.")) return;
-  google.script.run.withSuccessHandler(function () {
-    showToast(memberName + " reinstated \u2014 re-entry probation started.", "success");
-    refreshMemberList();
-  }).withFailureHandler(function (e) { showToast("Failed: " + e.message, "error"); })
-    .adminReinstateMember(memberName, "probation");
+// Reinstate / reactivate from the Members tab's profile pane (no request needed).
+// kind: "reactivate" (hiatus: active, no probation) | "probation" | "active"
+function rosterMemberAct(memberName, kind) {
+  var q = kind === "reactivate" ? "Reactivate " + memberName + "? They return to active with no probation."
+        : kind === "active" ? "Reinstate " + memberName + " straight to active, with no probation?"
+        : "Reinstate " + memberName + " on a fresh re-entry probation?";
+  if (!confirm(q)) return;
+  uxPaneAct({ key: "rosterAct:" + memberName, actsId: "mdActs", busy: kind === "reactivate" ? "Reactivating\u2026" : "Reinstating\u2026",
+    call: function (ok, fail) {
+      var run = google.script.run.withSuccessHandler(ok).withFailureHandler(fail);
+      if (kind === "reactivate") run.adminReactivateFromHiatus(memberName); else run.adminReinstateMember(memberName, kind);
+    },
+    done: function (r) {
+      var active = kind === "reactivate" || r.mode === "active";
+      return { line: active ? "Active again \u00b7 no probation" : "Rejoining \u00b7 re-entry probation started",
+               toast: memberName + (active ? " is active again." : " reinstated \u2014 re-entry probation started.") };
+    },
+    refresh: function () { refreshMemberList(); if (activeTab === "requests") loadReinstatementFlags(); } });
 }
+// Older callers: the probation route.
+function adminReinstateMember(memberName) { rosterMemberAct(memberName, "probation"); }
 
 // ─── PROBATION OUTCOME CORRECTIONS ──────────────────────────────────────────
 // A concluded probation result is never re-evaluated automatically, so an
@@ -6915,7 +7039,7 @@ function renderProbationOutcomeFlags() {
              + ' \u2192 ' + esc(String(f.recomputedLabel || "").toUpperCase())
              + ' \u00b7 ATTENDED ' + f.attendedNow + '/' + f.required
              + (f.recomputedPenalty ? ' \u00b7 PENALTY ' + f.recomputedPenalty : '');
-    h += '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;padding:12px 0 0;margin-top:11px;border-top:1px solid var(--paper-200)">'
+    h += '<div class="ux-row" id="pofRow' + i + '" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;padding:12px 0 0;margin-top:11px;border-top:1px solid var(--paper-200)">'
       +    '<div style="flex:1;min-width:180px">'
       +      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">'
       +        '<span style="font-size:13px;font-weight:600;color:var(--ink)">' + esc(f.name) + '</span>'
@@ -6925,7 +7049,7 @@ function renderProbationOutcomeFlags() {
       +      '<div style="font-size:12px;color:var(--ink-600);line-height:1.45;margin-top:6px">' + esc(String(f.note || "").replace(/->/g, "\u2192")) + '</div>'
       +    '</div>';
     if (f.canApply) {
-      h += '<div class="pof-actions" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'
+      h += '<div class="pof-actions ux-acts" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'
         +    '<label class="pof-notify" style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-600);cursor:pointer">'
         +      '<input type="checkbox" id="pofNotify' + i + '" checked style="width:auto;margin:0;accent-color:var(--gold)"> Email the member'
         +    '</label>'
@@ -6944,22 +7068,21 @@ function applyProbationCorrection(name, i) {
   var notify = cb ? !!cb.checked : true;
   if (!confirm("Change " + name + "\u2019s probation result from " + (f.recordedLabel || "the recorded result") + " to "
       + (f.recomputedLabel || "the corrected result") + "?" + (notify ? " They\u2019ll be emailed." : " No email will be sent."))) return;
-  var done = beginAction("overturn:" + name, [document.getElementById("pofApply" + i), cb], "Applying\u2026");
-  if (!done) return;
-  google.script.run.withSuccessHandler(function (r) {
-    done();
-    r = r || {};
-    var parts = [name + ": " + (r.from || f.recordedLabel) + " \u2192 " + (r.to || f.recomputedLabel)];
-    if (r.membershipRestored) parts.push("membership restored");
-    if (r.rejoinClosed) parts.push(r.rejoinClosed + " rejoin request" + (r.rejoinClosed === 1 ? "" : "s") + " closed");
-    if (r.emailed) parts.push("member emailed");
-    else if (notify) parts.push("email not sent");
-    showToast(parts.join(" \u00b7 ") + ".", "success");
-    loadProbationOutcomeFlags();
-    if (r.rejoinClosed) loadApologyQueue();
-    if (activeTab === "members" && typeof refreshMemberList === "function") refreshMemberList();
-  }).withFailureHandler(function (e) { done(); showToast(serverError(e), "error"); })
-    .overturnProbationOutcome(name, notify);
+  uxRowAct({ key: "overturn:" + name, rowId: "pofRow" + i, panelId: "probationFlagsPanel", busy: "Applying\u2026",
+    call: function (ok, fail) { google.script.run.withSuccessHandler(ok).withFailureHandler(fail).overturnProbationOutcome(name, notify); },
+    done: function (r) {
+      var parts = [(r.from || f.recordedLabel) + " \u2192 " + (r.to || f.recomputedLabel)];
+      if (r.membershipRestored) parts.push("membership restored");
+      if (r.rejoinClosed) parts.push(r.rejoinClosed + " rejoin request" + (r.rejoinClosed === 1 ? "" : "s") + " closed");
+      if (r.emailed) parts.push("member emailed");
+      else if (notify) parts.push("email not sent");
+      return { line: parts.join(" \u00b7 "), toast: name + ": " + parts.join(" \u00b7 ") + "." };
+    },
+    refresh: function (r) {
+      loadProbationOutcomeFlags();
+      if (r.rejoinClosed) loadApologyQueue();
+      if (memberListData && memberListData.length) refreshMemberList();
+    } });
 }
 
 
@@ -6994,14 +7117,14 @@ function exportDateRange(f) {
 }
 
 function exportProbation(f) {
-  showToast("Preparing…", "success");
+  var done = xpBusy("exportProbation", f); if (!done) return;
   if (f === "pdf") {
-    google.script.run.withSuccessHandler(openPrintHTML)
-      .withFailureHandler(function (e) { showToast("Failed: " + e.message, "error"); })
+    google.script.run.withSuccessHandler(function (h) { done(); openPrintHTML(h); })
+      .withFailureHandler(function (e) { done(); showToast("Export failed: " + serverError(e), "error"); })
       .exportProbationPDF();
   } else {
-    google.script.run.withSuccessHandler(function (csv) { downloadCSV(csv, "probation_report.csv"); })
-      .withFailureHandler(function (e) { showToast("Failed: " + e.message, "error"); })
+    google.script.run.withSuccessHandler(function (csv) { done(); downloadCSV(csv, "probation_report.csv"); })
+      .withFailureHandler(function (e) { done(); showToast("Export failed: " + serverError(e), "error"); })
       .exportProbationCSV();
   }
 }
@@ -7009,14 +7132,14 @@ function exportProbation(f) {
 function exportScoreboard(f) {
   // The scoreboard print isn't one of the past-year reports — the CSV is.
   if (f === "pdf" && isArchiveView()) { showToast("Printing isn\u2019t available for past years \u2014 export the CSV instead.", "info"); return; }
-  showToast("Preparing…", "success");
+  var done = xpBusy("exportScoreboard", f); if (!done) return;
   if (f === "pdf") {
-    google.script.run.withSuccessHandler(openPrintHTML)
-      .withFailureHandler(function (e) { showToast("Failed: " + e.message, "error"); })
+    google.script.run.withSuccessHandler(function (h) { done(); openPrintHTML(h); })
+      .withFailureHandler(function (e) { done(); showToast("Export failed: " + serverError(e), "error"); })
       .exportScoreboardPDF(sbGroup);
   } else {
-    serverCall("exportScoreboardCSV", [sbGroup], function (csv) { downloadCSV(csv, (ACTIVE_YEAR ? "scoreboard-" + ACTIVE_YEAR.replace("/", "-") : "scoreboard") + ".csv"); },
-      function (e) { showToast("Failed: " + e.message, "error"); });
+    serverCall("exportScoreboardCSV", [sbGroup], function (csv) { done(); downloadCSV(csv, (ACTIVE_YEAR ? "scoreboard-" + ACTIVE_YEAR.replace("/", "-") : "scoreboard") + ".csv"); },
+      function (e) { done(); showToast("Export failed: " + serverError(e), "error"); });
   }
 }
 
@@ -8930,7 +9053,15 @@ function newCommuniqueMessage() {
 
 function openCommuniqueDraft(id) {
   commLastSavedId = null;
+  // The Open button holds "Opening…" (every Open locked) until the composer is filled.
+  var opens = [].filter.call(document.querySelectorAll('#commDraftsList button[onclick^="openDraftFromList("]'), function () { return true; });
+  var mine = opens.filter(function (b) { return b.getAttribute("onclick").indexOf("'" + id + "'") !== -1; });
+  var done = beginAction("openDraft", mine.concat(opens.filter(function (b) { return mine.indexOf(b) === -1; })), "Opening\u2026");
+  if (!done) return;
+  var row = mine[0] && mine[0].closest(".draft-row"); if (row) row.classList.add("is-opening");
+  var fin = function () { done(); if (row) row.classList.remove("is-opening"); };
   google.script.run.withSuccessHandler(function (d) {
+    fin();
     loadPayloadIntoComposer(d.payload);      // fill subject, body, recipients, signature, attachments
     composerDraft = d.mine ? { id: d.id, updatedAt: d.updatedAt } : { id: null, updatedAt: null };
     commDraftOwner = d.mine ? "" : (d.ownerName || d.ownerEmail || "someone");
@@ -8940,7 +9071,7 @@ function openCommuniqueDraft(id) {
     commMarkClean();
     showCommSubtab("compose");
     if (d.missingAttachments) showToast(d.missingAttachments + " attachment(s) in this draft no longer exist and were removed.", "warning");
-  }).withFailureHandler(function (e) { showToast(serverError(e), "error"); }).getCommuniqueDraft(id);
+  }).withFailureHandler(function (e) { fin(); showToast(serverError(e), "error"); }).getCommuniqueDraft(id);
 }
 // From the Drafts list — prompt before replacing unsaved work in the composer.
 function openDraftFromList(id) {
@@ -8971,11 +9102,15 @@ function loadPayloadIntoComposer(p) {
   renderCommuniquePreview();
 }
 
+// Opening Drafts: the spinner until the list has been read once this visit (so "No drafts"
+// only ever means none), then the last copy marked "Updating…" while it refreshes.
+var commDraftsShown = false;
 function loadCommuniqueDrafts() {
   var list = document.getElementById("commDraftsList"); if (!list) return;
-  if (!commDraftsList.length) list.innerHTML = '<div class="loading"><div class="spinner"></div><p>Loading drafts\u2026</p></div>';
+  if (!commDraftsShown) list.innerHTML = '<div class="loading"><div class="spinner"></div><p>Loading drafts\u2026</p></div>';
+  else { renderCommDraftsList(); logUpdating("commDraftsList"); }
   google.script.run.withSuccessHandler(function (rows) {
-    commDraftsList = rows || []; updateDraftsCount(); renderCommDraftsList();
+    commDraftsShown = true; commDraftsList = rows || []; updateDraftsCount(); renderCommDraftsList();
   }).withFailureHandler(function (e) { list.innerHTML = '<p class="loading">Error: ' + esc(serverError(e)) + '</p>'; }).getCommuniqueDrafts();
 }
 function refreshDraftsCount() {
@@ -10845,5 +10980,347 @@ function subsAppointGo(btn) {
   var names = ((subsOverview && subsOverview.members) || []).map(function (m) { return m.name; });
   if (names.indexOf(name) === -1) { showToast("Choose a member from the list.", "error"); return; }
   appointSubTreasurer(name, btn);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  15.  TRANSITIONS · MEMBERSHIP RECORDS · HIATUS AND LEAVING (18 Nov 2026)
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ─── 15a. Busy → outcome → fold ────────────────────────────────────────────
+// The Subscriptions pattern (§14), shared: the pressed control says what's happening,
+// the row says what happened where the action was taken, then folds away before the
+// fresh list paints. prefers-reduced-motion skips the movement, not the steps.
+function uxReduce() { try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; } }
+function uxBusyLine(label) {
+  return '<div class="ux-busyline" role="status"><span class="ux-spin" aria-hidden="true"></span>' + esc(label) + '</div>';
+}
+function uxDoneLine(tone, text) {
+  return '<div class="ux-done ' + (tone || "ok") + '" role="status">' + (tone === "ok" ? '<span aria-hidden="true">✓</span>' : '') + esc(text) + '</div>';
+}
+// Folds el away after the outcome has been readable for a moment, then runs then().
+function uxFold(el, then, delay) {
+  var reduce = uxReduce();
+  if (!el) { if (then) then(); return; }
+  setTimeout(function () {
+    el.style.maxHeight = el.offsetHeight + "px";
+    el.classList.add("ux-leaving");
+    void el.offsetHeight;
+    el.classList.add("ux-gone");
+    setTimeout(function () { if (then) then(); }, reduce ? 0 : 380);
+  }, delay != null ? delay : (reduce ? 700 : 1100));
+}
+// One action on a row of a board (reinstatement, probation corrections, records to tidy).
+// o: { key, rowId, panelId, busy, call(ok, fail), done(r) -> { line, tone, toast }, refresh(r) }
+// The row's .ux-acts turns into a busy line, then the outcome; then the row folds (the
+// whole panel when it was the last row) and refresh() repaints from the server.
+function uxRowAct(o) {
+  if (roBlock()) return;
+  if (inFlight[o.key]) return;
+  inFlight[o.key] = true;
+  var row = document.getElementById(o.rowId), acts = row && row.querySelector(".ux-acts");
+  var keep = acts ? acts.innerHTML : "";
+  if (row) { row.classList.add("ux-busy"); row.setAttribute("aria-busy", "true"); }
+  if (acts) acts.innerHTML = uxBusyLine(o.busy || "Saving…");
+  o.call(function (r) {
+    delete inFlight[o.key];
+    var out = o.done(r || {}) || {};
+    if (out.toast) showToast(out.toast, "success");
+    if (row) { row.classList.remove("ux-busy"); row.removeAttribute("aria-busy"); }
+    if (acts) acts.innerHTML = uxDoneLine(out.tone || "ok", out.line || "Done");
+    var panel = o.panelId ? document.getElementById(o.panelId) : null;
+    var last = panel && panel.querySelectorAll(".ux-row").length <= 1;
+    uxFold(last ? (panel.firstElementChild || panel) : row, function () { if (o.refresh) o.refresh(r || {}); });
+  }, function (e) {
+    delete inFlight[o.key];
+    if (row) { row.classList.remove("ux-busy"); row.removeAttribute("aria-busy"); }
+    if (acts) acts.innerHTML = keep;
+    showToast(serverError(e), isDuplicateNotice(e) ? "info" : "error");
+  });
+}
+// A pane that stays put (member profile, Edit Profile): the actions show busy, then the
+// outcome, then the pane repaints in place.
+function uxPaneAct(o) {
+  if (roBlock()) return;
+  if (inFlight[o.key]) return;
+  inFlight[o.key] = true;
+  var acts = document.getElementById(o.actsId), keep = acts ? acts.innerHTML : "";
+  if (acts) acts.innerHTML = uxBusyLine(o.busy || "Saving…");
+  o.call(function (r) {
+    delete inFlight[o.key];
+    var out = o.done(r || {}) || {};
+    if (out.toast) showToast(out.toast, "success");
+    if (acts) acts.innerHTML = uxDoneLine(out.tone || "ok", out.line || "Done");
+    setTimeout(function () { if (o.refresh) o.refresh(r || {}); }, uxReduce() ? 500 : 1000);
+  }, function (e) {
+    delete inFlight[o.key];
+    if (acts) acts.innerHTML = keep;
+    showToast(serverError(e), isDuplicateNotice(e) ? "info" : "error");
+  });
+}
+
+// ─── 15b. Requests queue: deciding a row ───────────────────────────────────
+// Approve / Reject / Decline: the row's buttons turn into "Approving…", then into the
+// outcome in the list, the card and the detail pane; the row folds away; the fresh
+// queue paints with the next request selected.
+var apqFadeIn = false;
+function apqOrder() {
+  var order = [];
+  for (var q = 0; q < apologyQueue.length; q++) order.push(q);
+  // Pending emergencies first: until someone decides, a register stays wrong.
+  order.sort(function (x, y) {
+    return (isPendingEmergency(apologyQueue[y]) ? 1 : 0) - (isPendingEmergency(apologyQueue[x]) ? 1 : 0);
+  });
+  return order;
+}
+function apqVisibleRows() {
+  return apqOrder().filter(function (i) { return apologyMatchesFilter(apologyQueue[i]); })
+                   .map(function (i) { return apologyQueue[i].rowIndex; });
+}
+function apqIndexOfRow(row) {
+  for (var i = 0; i < apologyQueue.length; i++) if (apologyQueue[i].rowIndex === row) return i;
+  return -1;
+}
+// state: "busy" (text = label) | "ok" / "bad" / "muted" (text = outcome) | "reset"
+function apqPaint(row, state, text, status) {
+  if (state === "reset") { renderApologyQueueContent(); return; }
+  var busy = state === "busy";
+  var line = busy ? uxBusyLine(text) : uxDoneLine(state, text);
+  var item = document.getElementById("apq_" + row);
+  if (item) {
+    item.classList.toggle("ux-busy", busy);
+    var slot = item.querySelector(".apq-state");
+    if (!slot) { item.insertAdjacentHTML("beforeend", '<div class="apq-state"></div>'); slot = item.querySelector(".apq-state"); }
+    slot.innerHTML = line;
+  }
+  var card = document.getElementById("apqm_" + row);
+  if (card) {
+    card.classList.toggle("ux-busy", busy);
+    var acts = card.querySelector(".apq-acts");
+    if (acts) acts.innerHTML = line;
+    var cst = card.querySelector(".apq-status");
+    if (cst && status) { cst.textContent = status; cst.style.color = state === "ok" ? "var(--present)" : state === "bad" ? "var(--crimson-600)" : "var(--ink-500)"; }
+  }
+  var sel = selectedApologyIdx !== null && apologyQueue[selectedApologyIdx];
+  if (sel && sel.rowIndex === row) {
+    var pa = document.getElementById("apqActs");
+    if (pa) pa.innerHTML = line;
+    var note = document.getElementById("apologyNote");
+    if (note) note.disabled = true;
+    var badge = document.getElementById("apqBadge");
+    if (badge && status) { badge.textContent = status; badge.className = "apq-badge is-" + state; }
+  }
+}
+// call(ok, fail) starts the server call; outcome(r) -> { line, tone, toast, status, after }
+function reqDecide(rowIndex, busyLabel, call, outcome) {
+  if (roBlock()) return;
+  var done = beginDecision(rowIndex); if (!done) return;
+  var vis = apqVisibleRows(), p = vis.indexOf(rowIndex);
+  var next = p === -1 ? null : (vis[p + 1] != null ? vis[p + 1] : (p > 0 ? vis[p - 1] : null));
+  apqPaint(rowIndex, "busy", busyLabel);
+  call(function (r) {
+    done();
+    var o = outcome(r || {}) || {};
+    if (o.toast) showToast(o.toast, o.toastType || "success");
+    apqPaint(rowIndex, o.tone || "ok", o.line || "Done", o.status);
+    apqSettle(rowIndex, next, o.after);
+  }, function (e) {
+    done();
+    apqPaint(rowIndex, "reset");
+    showToast(serverError(e), isDuplicateNotice(e) ? "info" : "error");
+  });
+}
+// The decided row folds while the fresh queue loads; both done → repaint, select `next`.
+function apqSettle(rowIndex, next, after) {
+  var fresh = null, folded = false, finished = false;
+  function finish() {
+    if (finished || !folded || !fresh) return;
+    finished = true;
+    apologyQueue = fresh;
+    var idx = next != null ? apqIndexOfRow(next) : -1;
+    if (idx !== -1 && !apologyMatchesFilter(apologyQueue[idx])) idx = -1;
+    selectedApologyIdx = idx === -1 ? null : idx;
+    apqFadeIn = true;
+    if (activeTab === "requests") refreshRequestsChrome();
+    else if (viewMode === "apologies") renderViewTab();
+    renderApologyQueueContent();
+    if (after) after();
+  }
+  serverCall("getApologyQueue", [], function (d) { fresh = d || []; finish(); },
+    function () { fresh = apologyQueue; finish(); loadApologyQueue(); });
+  uxFold(document.getElementById("apq_" + rowIndex) || document.getElementById("apqm_" + rowIndex),
+         function () { folded = true; finish(); });
+}
+
+// ─── 15c. Membership records to tidy (full admins, Requests tab) ───────────
+var membershipIssues = [];
+var TIDY_CHOICES = {
+  rejoining:   ["Finish reinstatement", "Rejoining in both sheets, back on the register"],
+  hiatus:      ["On hiatus", "Comes back later with no probation"],
+  removed:     ["Removed", "Comes back through a rejoin request and probation"],
+  active:      ["Active", "Back on the register now, no probation"],
+  offRegister: ["Take off the register", "Members sheet set to Inactive, matching Member Details"],
+  keepActive:  ["Keep on the register", "Member Details set to Active"],
+  fix:         ["Fix spelling", "Writes the app’s spelling"]
+};
+function loadMembershipIssues() {
+  if (!isFullAdmin() || isReadOnly() || isArchiveView() || !hasServerFn("getMembershipIssues")) { membershipIssues = []; renderMembershipIssues(); return; }
+  google.script.run.withSuccessHandler(function (l) { membershipIssues = l || []; renderMembershipIssues(); })
+    .withFailureHandler(function () { membershipIssues = []; renderMembershipIssues(); })
+    .getMembershipIssues();
+}
+function tidyStatusLine(i) {
+  return 'MEMBERS: ' + esc(String(i.membersStatus || "—").toUpperCase()) + ' · DETAILS: '
+    + esc(String(i.hasDetails ? (i.detailStatus || "—") : "NO ROW").toUpperCase());
+}
+function renderMembershipIssues() {
+  var el = document.getElementById("tidyPanel");
+  if (!el) return;
+  if (!membershipIssues.length) { el.style.display = "none"; el.innerHTML = ""; return; }
+  el.style.display = "";
+  var spell = membershipIssues.filter(function (i) { return i.kind === "spelling"; }).length;
+  var h = '<div class="stat-card tidy-card">'
+    +   '<div class="tidy-head"><div class="eyebrow">MEMBERSHIP RECORDS TO TIDY · ' + membershipIssues.length + '</div>'
+    +   (spell > 1 ? '<div class="ux-acts" id="tidyAllActs"><button class="btn-export" onclick="tidyFixAllSpellings()">Fix all ' + spell + ' spellings</button></div>' : '')
+    +   '</div>'
+    +   '<p class="tidy-intro">These were changed by hand in the sheets, so the two status columns disagree or use other words. Pick what’s true and the app updates both sheets.</p>';
+  for (var n = 0; n < membershipIssues.length; n++) {
+    var i = membershipIssues[n], safe = String(i.name).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    h += '<div class="tidy-row ux-row" id="tidyRow' + n + '">'
+      +    '<div class="tidy-main">'
+      +      '<div class="tidy-name">' + esc(i.name) + '</div>'
+      +      '<div class="tidy-meta">' + esc((i.groups || []).join(" · ").toUpperCase()) + ' · ' + tidyStatusLine(i) + '</div>'
+      +      '<div class="tidy-msg">' + esc(i.message || "") + '</div>'
+      +    '</div>'
+      +    '<div class="tidy-acts ux-acts">';
+    (i.choices || []).forEach(function (c) {
+      var d = TIDY_CHOICES[c] || [c, ""];
+      h += '<button class="btn-export" title="' + esc(d[1]) + '" onclick="tidyResolve(\'' + safe + '\',\'' + c + '\',' + n + ')">' + esc(d[0]) + '</button>';
+    });
+    h += '</div></div>';
+  }
+  el.innerHTML = h + '</div>';
+}
+function tidyResolve(name, choice, n) {
+  if (choice === "removed" && !confirm("Mark " + name + " as removed? To come back they send a rejoin request and serve a re-entry probation.")) return;
+  if (choice === "active" && !confirm("Put " + name + " back on the register as active, with no probation?")) return;
+  uxRowAct({ key: "tidy:" + name, rowId: "tidyRow" + n, panelId: "tidyPanel", busy: "Saving…",
+    call: function (ok, fail) { google.script.run.withSuccessHandler(ok).withFailureHandler(fail).resolveMembershipIssue(name, choice); },
+    done: function (r) { return { line: r.did || "Saved", toast: name + ": " + (r.did || "saved") + "." }; },
+    refresh: function () { loadMembershipIssues(); if (typeof refreshMemberList === "function" && memberListData && memberListData.length) refreshMemberList(); } });
+}
+function tidyFixAllSpellings() {
+  if (roBlock()) return;
+  var acts = document.getElementById("tidyAllActs"); if (!acts || inFlight.tidyAll) return;
+  inFlight.tidyAll = true;
+  var keep = acts.innerHTML;
+  acts.innerHTML = uxBusyLine("Fixing…");
+  google.script.run.withSuccessHandler(function (r) {
+    delete inFlight.tidyAll;
+    acts.innerHTML = uxDoneLine("ok", (r && r.fixed || 0) + " fixed");
+    showToast((r && r.fixed || 0) + " spelling" + ((r && r.fixed) === 1 ? "" : "s") + " fixed.", "success");
+    setTimeout(loadMembershipIssues, uxReduce() ? 400 : 900);
+  }).withFailureHandler(function (e) {
+    delete inFlight.tidyAll; acts.innerHTML = keep; showToast(serverError(e), "error");
+  }).fixMembershipSpellings();
+}
+
+// ─── 15d. Member: hiatus and leaving, asked for from the profile ───────────
+function myMembershipCardHtml(ms) {
+  if (!ms || isLocked()) return "";
+  var req = ms.request;
+  if (!req && ms.state !== "active" && ms.state !== "rejoining") return "";
+  var h = '<div class="card mship-card"><div class="mship-head"><div class="eyebrow">Membership</div>'
+    + (req ? '<span class="prob-tag" style="background:var(--gold-100);color:var(--gold-700)">WAITING FOR AN ADMIN</span>'
+           : '<span class="prob-tag" style="background:var(--present-bg);color:var(--present)">' + (ms.state === "rejoining" ? "REJOINING" : "ACTIVE") + '</span>')
+    + '</div>';
+  if (req) {
+    h += '<p class="mship-text"><b>' + (req.kind === "hiatus" ? "You’ve asked for a hiatus." : "You’ve asked to leave the Chorale.") + '</b> '
+      +   'Nothing changes until an admin approves it, and you’ll get an email when they decide.'
+      +   (req.returnBy ? ' You said you’d be back by ' + esc(niceDay(req.returnBy)) + '.' : '') + '</p>'
+      + (req.reason ? '<div class="mship-reason">“' + esc(req.reason) + '”</div>' : '')
+      + '<div class="mship-acts ux-acts" id="mshipActs"><button class="btn btn-secondary" onclick="withdrawMyMembershipRequest(' + req.rowIndex + ')">Withdraw request</button></div>';
+  } else {
+    h += '<p class="mship-text">Need a break, or moving on? Ask here and an admin decides. Nothing changes until they approve it.</p>'
+      + '<div class="mship-acts" id="mshipActs">'
+      +   '<button class="btn btn-secondary" onclick="openMembershipDialog(\'hiatus\')">Take a break</button>'
+      +   '<button class="btn btn-ghost mship-leave" onclick="openMembershipDialog(\'leave\')">Leave the Chorale</button>'
+      + '</div>';
+  }
+  return h + '</div>';
+}
+function openMembershipDialog(kind) {
+  if (roBlock()) return;
+  var hiatus = kind === "hiatus";
+  var tomorrow = new Date(Date.now() + 86400000), pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  var min = tomorrow.getFullYear() + "-" + pad(tomorrow.getMonth() + 1) + "-" + pad(tomorrow.getDate());
+  subsOpenDialog("mshipDlg",
+      '<h3 id="mshipDlgTitle">' + (hiatus ? "Take a break." : "Leave the Chorale.") + '</h3>'
+    + '<p>' + (hiatus
+        ? "Ask for a hiatus. While you’re on it your place is held, and rehearsals carry on without you being marked absent. When you’re back you return straight to active, with no probation."
+        : "Ask to leave. Once an admin approves it your membership becomes inactive. Your attendance history and points stay on file, and you can ask to rejoin later.") + '</p>'
+    + '<div class="form-group"><label class="form-label" for="mshipReason">' + (hiatus ? "Why you need a break" : "Why you’re leaving") + ' <span style="color:var(--crimson-600)">*</span></label>'
+    +   '<textarea id="mshipReason" rows="3" maxlength="500" placeholder="' + (hiatus ? "e.g. clinical rotation until January" : "e.g. graduating this term") + '"></textarea></div>'
+    + (hiatus ? '<div class="form-group"><label class="form-label" for="mshipBack">Back by <span style="color:var(--ink-400);text-transform:none;letter-spacing:.02em">· optional</span></label>'
+      +   '<input type="date" id="mshipBack" min="' + min + '"></div>' : '')
+    + '<div class="dialog-actions"><button type="button" class="btn btn-secondary" onclick="subsCloseDialog(\'mshipDlg\')">Cancel</button>'
+    +   '<button type="button" class="btn ' + (hiatus ? "btn-primary" : "btn-crimson") + '" id="mshipSend" onclick="sendMembershipRequest(\'' + kind + '\', this)">Send request</button></div>');
+}
+function sendMembershipRequest(kind, btn) {
+  if (roBlock()) return;
+  var reason = ((document.getElementById("mshipReason") || {}).value || "").trim();
+  var back = ((document.getElementById("mshipBack") || {}).value || "").trim();
+  if (!reason) { showToast(kind === "hiatus" ? "Say briefly why you need a break." : "Say briefly why you’re leaving.", "error"); return; }
+  var done = beginAction("mshipSend", [btn], "Sending…"); if (!done) return;
+  subsDialogBusy("mshipDlg", true);
+  google.script.run.withSuccessHandler(function (r) {
+    done();
+    subsDialogDone("mshipDlg", "Request sent.",
+      (kind === "hiatus" ? "Your hiatus request" : "Your request to leave") + " is with the admins. Nothing changes until one of them approves it, and you’ll get an email when they decide.");
+    loadProfile();
+  }).withFailureHandler(function (e) {
+    done(); subsDialogBusy("mshipDlg", false);
+    showToast(serverError(e), isDuplicateNotice(e) ? "info" : "error");
+  }).requestMembershipChange(kind, reason, back);
+}
+function withdrawMyMembershipRequest(rowIndex) {
+  if (!confirm("Withdraw your request? Your membership stays as it is.")) return;
+  uxPaneAct({ key: "mshipWithdraw", actsId: "mshipActs", busy: "Withdrawing…",
+    call: function (ok, fail) { google.script.run.withSuccessHandler(ok).withFailureHandler(fail).withdrawMembershipRequest(rowIndex); },
+    done: function () { return { line: "Request withdrawn", tone: "muted" }; },
+    refresh: function () { loadProfile(); } });
+}
+
+// ─── 15e. Offline ──────────────────────────────────────────────────────────
+// A bar while the browser reports no connection, and plain words when a call fails
+// because of it (serverError).
+(function () {
+  function paint() {
+    var off = navigator.onLine === false, bar = document.getElementById("offlineBar");
+    if (off && !bar) {
+      bar = document.createElement("div");
+      bar.id = "offlineBar"; bar.className = "offline-bar"; bar.setAttribute("role", "status");
+      bar.innerHTML = '<span class="offline-dot" aria-hidden="true"></span>You’re offline. Nothing can be saved until the connection is back.';
+      document.body.appendChild(bar);
+    } else if (!off && bar) {
+      bar.remove();
+      showToast("Back online.", "success");
+    }
+  }
+  window.addEventListener("online", paint);
+  window.addEventListener("offline", paint);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", paint); else paint();
+})();
+
+// ─── 15f. Export buttons: busy while the file is prepared ──────────────────
+// Finds the visible button(s) for fn('fmt') and holds them on "Preparing…" until done().
+function xpBusy(fn, fmt) {
+  var btns = [].filter.call(document.querySelectorAll("button[onclick]"), function (b) {
+    var oc = b.getAttribute("onclick") || "";
+    return oc.indexOf(fn + "(") === 0 && oc.indexOf("'" + fmt + "'") !== -1;
+  });
+  var done = beginAction("xp:" + fn + ":" + fmt, btns, "Preparing…");
+  if (!done) return null;
+  btns.forEach(function (b) { b.classList.add("is-busy"); });
+  return function () { btns.forEach(function (b) { b.classList.remove("is-busy"); }); done(); };
 }
 </script>

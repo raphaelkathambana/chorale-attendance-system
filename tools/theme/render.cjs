@@ -145,6 +145,21 @@ const SCREENS = {
     { id: "member-edit-unpaid", state: { memberEdit: "unpaid" }, go: ["switchTab('members'); selectMember('Victor Otieno')", "showEditProfile('Victor Otieno')",
       "var s = document.getElementById('epDetailSection'); if (s && s.style.display === 'none') toggleEditProfileDetails(); for (var el = document.querySelector('.ep-ms'); el; el = el.parentElement) { if (el.scrollHeight > el.clientHeight + 4 && el !== document.documentElement && el !== document.body) { el.scrollTop = el.scrollHeight; break; } }"] },
     { id: "admin-paused-notice", state: { adminPaused: true, mySubs: "paused" }, go: "switchTab('record')" },
+    // Membership records and transitions (18 Nov): records to tidy, a decision in flight, a hiatus
+    // request, a rejoin from an unclear record, the roster's states, Edit Profile for an unclear
+    // record, the conduct log loading, and the profile's Membership card and dialog.
+    { id: "requests-tidy", state: { tidy: true }, go: "switchTab('requests')" },
+    { id: "requests-approving", state: { reqHold: "approve" }, waiting: true, go: ["switchTab('requests')", "adminApprove(2)"] },
+    { id: "requests-hiatus", state: { reqHiatus: true }, go: ["switchTab('requests')", "setRequestTypeFilter('changes')", "selectApology(9)"] },
+    { id: "requests-rejoin-unclear", state: { reqHiatus: true }, go: ["switchTab('requests')", "setRequestTypeFilter('changes')", "selectApology(10)"] },
+    { id: "member-detail-removed", state: { roster: "removed" }, go: "switchTab('members'); selectMember('Victor Otieno')" },
+    { id: "member-detail-unclear", state: { roster: "unclear" }, go: "switchTab('members'); selectMember('Victor Otieno')" },
+    { id: "member-edit-unclear", state: { memberEdit: "unclear" }, go: ["switchTab('members'); selectMember('Victor Otieno')", "showEditProfile('Victor Otieno')",
+      "var s = document.getElementById('epDetailSection'); if (s && s.style.display === 'none') toggleEditProfileDetails(); for (var el = document.querySelector('.ep-ms'); el; el = el.parentElement) { if (el.scrollHeight > el.clientHeight + 4 && el !== document.documentElement && el !== document.body) { el.scrollTop = el.scrollHeight; break; } }"] },
+    { id: "offense-loading", state: { logHold: true }, waiting: true, go: "switchTab('members'); setMembersMode('offense')" },
+    { id: "profile-membership", state: { mship: "active" }, go: "openProfile()" },
+    { id: "profile-membership-waiting", state: { mship: "waiting" }, go: "openProfile()" },
+    { id: "membership-dialog", state: { mship: "active" }, go: ["openProfile()", "openMembershipDialog('hiatus')"] },
     // Chorale year: Start in flight (button busy, Approve/Reject disabled, the running note) and pressed a second time.
     { id: "year-starting", state: { year: "pending", yearStart: "running" }, waiting: true,
       go: ["openYearPage()", "nyTyped(yearInfo.nextLabel); startNewYearNow()"] },
