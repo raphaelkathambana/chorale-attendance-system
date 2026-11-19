@@ -471,10 +471,13 @@ function subsOverview(state, year) {
   return out;
 }
 const SUBS_READ = { ok: true, code: "UK9RK1H8LC", amount: 1000, name: "STRATHMORE CHORALE", number: "0712345678", date: "2026-10-14", time: "05:20" };
-const SUBS_EMAIL = '<div style="font-family:Arial,sans-serif;background:#FBF7EE;padding:24px"><div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #E8DEC6">'
-  + '<div style="background:#14110F;color:#FBF7EE;padding:22px 26px;font-family:Georgia,serif;font-style:italic;font-size:24px">Subscription<div style="font:13px Arial;color:#B5AC9D;font-style:normal;margin-top:6px">2025/26</div></div>'
-  + '<div style="padding:22px 26px;font-size:13.5px;line-height:1.6;color:#2A2522"><p>Hi Brian,</p><p>This is a reminder about your <b>2025/26</b> Chorale subscription of Ksh 1,000.</p>'
-  + '<p>Paid so far: <b>Ksh 600</b> of Ksh 1,000. Balance: <b>Ksh 400</b>. Due by <b>2025-11-30</b>.</p><p>Send Money to: 0712345678 (STRATHMORE CHORALE).</p></div></div></div>';
+// What sendSubscriptionReminders({ preview: true }) returns: the parts of the first member's email.
+const SUBS_REMINDER_SAMPLE = { name: "Brian Otieno", subject: "Your 2025/26 Chorale subscription", title: "Subscription", subtitle: "2025/26",
+  paragraphs: ["Hi Brian,", "This is a reminder about your <b>2025/26</b> Chorale subscription of Ksh 1,000.",
+    "Paid so far: <b>Ksh 600</b> of Ksh 1,000. Balance: <b>Ksh 400</b>. Due by <b>30 November 2025</b>.",
+    "Send Money to: 0712345678 (STRATHMORE CHORALE).",
+    "After paying, open your profile in the app and paste the M-Pesa message under \"I've paid\"."],
+  signature: { name: "Faith Kerubo", title: "Treasurer", email: "treasurer@example.org", phone: "" } };
 function subsFixtures(state) {
   return {
     getMySubscription: () => subsMine(state.mySubs),
@@ -497,7 +500,7 @@ function subsFixtures(state) {
     approveSubscriptionCommitment: () => ({ success: true, emailed: true, restored: [] }),
     recordSubscriptionPayment: () => ({ success: true, id: "sub_new", emailed: true, restored: [] }),
     updateSubscriptionSettings: p => Object.assign({ success: true }, p),
-    sendSubscriptionReminders: o => o && o.preview ? { count: 4, names: ["Brian Otieno", "Dennis Ouma", "Esther Njeri", "Victor Otieno"], sampleHtml: SUBS_EMAIL } : { success: true, sent: 4, failed: [] },
+    sendSubscriptionReminders: o => o && o.preview ? { count: 4, names: ["Brian Otieno", "Dennis Ouma", "Esther Njeri", "Victor Otieno"], sample: SUBS_REMINDER_SAMPLE } : state.remindHold ? HOLD : { success: true, sent: 4, failed: [] },
     appointTreasurer: () => ({ success: true, treasurers: SUBS_TREASURERS }),
     removeTreasurer: () => ({ success: true, treasurers: [] }),
   };

@@ -11425,6 +11425,11 @@ function subsKsh_(n) {
   var s = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return "Ksh " + (n < 0 ? "-" : "") + s + (cents ? "." + pad2_(cents) : "");
 }
+/** A yyyy-MM-dd date as emails write it ("30 November 2026"); anything else is left as it is. */
+function subsDay_(ds) {
+  ds = String(ds == null ? "" : ds);
+  return /^\d{4}-\d{2}-\d{2}$/.test(ds) ? niceDate_(ds) : ds;
+}
 function subsEsc_(s) {
   return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -12119,7 +12124,7 @@ function rejectSubscriptionItem(id, reason) {
   var emailed = subsEmail_(email, r.type === "Commitment" ? "Your commitment to pay wasn't approved" : "Your payment couldn't be confirmed", [
     "Hi " + subsEsc_(r.member.split(" ")[0]) + ",",
     r.type === "Commitment"
-      ? "The Treasurer didn't approve your commitment to pay " + subsKsh_(r.amount) + " by " + subsEsc_(r.payBy) + "."
+      ? "The Treasurer didn't approve your commitment to pay " + subsKsh_(r.amount) + " by " + subsEsc_(subsDay_(r.payBy)) + "."
       : "The Treasurer couldn't confirm your M-Pesa payment <b>" + subsEsc_(r.code) + "</b> (" + subsKsh_(r.amount) + ").",
     "Reason: " + subsEsc_(reason),
     "You can submit again from your profile in the app."]);
@@ -12141,7 +12146,7 @@ function approveSubscriptionCommitment(id) {
   var back = subsRestoreIfPaused_(ss, r.member, "commitment approved");
   var emailed = subsEmail_(subsMemberEmail_(ss, r.member), "Your commitment to pay was approved", [
     "Hi " + subsEsc_(r.member.split(" ")[0]) + ",",
-    "The Treasurer approved your commitment to pay <b>" + subsKsh_(r.amount) + "</b> by <b>" + subsEsc_(r.payBy) + "</b>.",
+    "The Treasurer approved your commitment to pay <b>" + subsKsh_(r.amount) + "</b> by <b>" + subsEsc_(subsDay_(r.payBy)) + "</b>.",
     "If that date passes without a payment, your subscription will show as unpaid."].concat(back ? [SUBS_BACK_LINE_] : []));
   return { success: true, emailed: emailed, restored: back ? [r.member] : [] };
 }
@@ -12267,7 +12272,8 @@ function updateSubscriptionSettings(p) {
 /**
  * Reminder emails to owing members who haven't paid in full.
  * opts: { preview: true|false, statuses: ["Due", "Part paid", "Unpaid"] }
- * Preview: { count, names, sampleHtml } (nothing sent). Send: { success, sent, failed }.
+ * Preview: { count, names, sample: { name, subject, title, subtitle, paragraphs, signature } } (nothing
+ * sent). Send: { success, sent, failed }.
  */
 function sendSubscriptionReminders(opts) {
   opts = opts || {};
@@ -12283,7 +12289,7 @@ function subsRemindersCore_(opts) {
   function lines(t) {
     var l = ["Hi " + subsEsc_(t.m.name.split(" ")[0]) + ",",
              "This is a reminder about your <b>" + subsEsc_(ctx.year.label) + "</b> Chorale subscription of " + subsKsh_(ctx.fee) + ".",
-             subsReceiptLine_(t.st, ctx.year.label) + (t.st.dueDate ? " Due by <b>" + subsEsc_(t.st.dueDate) + "</b>." : "")];
+             subsReceiptLine_(t.st, ctx.year.label) + (t.st.dueDate ? " Due by <b>" + subsEsc_(subsDay_(t.st.dueDate)) + "</b>." : "")];
     if (ctx.settings.instructions) l.push(subsEsc_(ctx.settings.instructions).replace(/\n/g, "<br>"));
     if (ctx.settings.receivingNumbers.length) {
       l.push("Send Money to: " + ctx.settings.receivingNumbers.map(function (n) { return subsEsc_(n.number + (n.name ? " (" + n.name + ")" : "")); }).join(" or ") + ".");
@@ -12292,17 +12298,22 @@ function subsRemindersCore_(opts) {
     return l;
   }
   var eo = { label: ctx.year.label, sigKey: getSignaturePerson_("treasurer") ? "treasurer" : "general" };
+  var subject = "Your " + ctx.year.label + " Chorale subscription";
   if (opts.preview) {
-    var sample = "";
-    if (targets.length) {
-      sample = buildEmail_(lines(targets[0]).map(function (p) { return '<p style="margin:0 0 12px">' + p + "</p>"; }).join(""),
-                           { headerTitle: "Subscription", headerSubtitle: eo.label, signatureKey: eo.sigKey });
-    }
-    return { count: targets.length, names: targets.map(function (t) { return t.m.name; }), sampleHtml: sample };
+    // The page draws the email on a small copy of the letterhead (as Add member and Communiqué
+    // do), so it gets the parts rather than the finished HTML. The paragraphs are the email's
+    // own, already escaped; only <b> and <br> are markup.
+    var sig = getSignaturePerson_(eo.sigKey);
+    var sample = targets.length ? {
+      name: targets[0].m.name, subject: subject, title: "Subscription", subtitle: eo.label,
+      paragraphs: lines(targets[0]),
+      signature: sig ? { name: sig.name, title: sig.title, email: sig.email, phone: sig.phone } : null
+    } : null;
+    return { count: targets.length, names: targets.map(function (t) { return t.m.name; }), sample: sample };
   }
   var sent = 0, failed = [];
   targets.forEach(function (t) {
-    if (subsEmail_(t.m.email, "Your " + ctx.year.label + " Chorale subscription", lines(t), eo)) sent++;
+    if (subsEmail_(t.m.email, subject, lines(t), eo)) sent++;
     else failed.push(t.m.name);
   });
   logActivity_("Sent subscription reminders", sent + " member(s)", want.join(", "));

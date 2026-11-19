@@ -115,6 +115,9 @@ const SCREENS = {
     { id: "subs-record-cash", state: { subs: "treasurer" }, go: ["switchTab('subscriptions')", "subsSetView('record')", "subsRecMethod('cash')"] },
     { id: "subs-settings", state: { subs: "treasurer" }, go: ["switchTab('subscriptions')", "subsSetView('settings')"] },
     { id: "subs-remind", state: { subs: "treasurer" }, go: ["switchTab('subscriptions')", "subsSetView('remind')", "subsRemindPreview(document.getElementById('subsRemindPrev'))"] },
+    // 19 Nov: the reminder on the letterhead copy with Send and Cancel, and while it sends.
+    { id: "subs-remind-sending", state: { subs: "treasurer", remindHold: true }, go: ["switchTab('subscriptions')", "subsSetView('remind')",
+      "subsRemindPreview(document.getElementById('subsRemindPrev'))", "window.confirm = function () { return true; }; sendSubReminders(subsRemind.statuses.slice(), 4)"] },
     { id: "subs-history", state: { subs: "treasurer" }, go: ["switchTab('subscriptions')", "subsSetView('recent')"] },
     { id: "profile-subs-part", state: { mySubs: "part" }, go: "openProfile()" },
     { id: "profile-subs-unpaid", state: { mySubs: "unpaid" }, go: "openProfile()" },

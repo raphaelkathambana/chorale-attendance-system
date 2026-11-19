@@ -1457,26 +1457,26 @@ body.view-only #apolEmHint { display: none !important; }
 #tab-communique .two-pane-list { max-width: 620px; }
 
 /* Live letterhead preview pane */
-#communiquePreview .cp-frame {
+:is(#communiquePreview, #subsMailPreview) .cp-frame {
   border: 1px solid var(--paper-200); border-radius: 12px; overflow: hidden;
   background: var(--paper-100); box-shadow: 0 1px 2px rgba(var(--shadow-rgb), 0.04);
 }
-#communiquePreview .cp-bar {
+:is(#communiquePreview, #subsMailPreview) .cp-bar {
   padding: 8px 14px; border-bottom: 1px solid var(--paper-200); background: var(--paper-100);
   display: flex; justify-content: space-between; align-items: center;
 }
-#communiquePreview .cp-bar .form-label { margin: 0; font-size: 9px; }
-#communiquePreview .cp-bar .cp-file { font-family: var(--f-mono); font-size: 9px; color: var(--ink-400); letter-spacing: .08em; }
-#communiquePreview .cp-sheet { background: var(--surface); }
-#communiquePreview .cp-recipients {
+:is(#communiquePreview, #subsMailPreview) .cp-bar .form-label { margin: 0; font-size: 9px; }
+:is(#communiquePreview, #subsMailPreview) .cp-bar .cp-file { font-family: var(--f-mono); font-size: 9px; color: var(--ink-400); letter-spacing: .08em; }
+:is(#communiquePreview, #subsMailPreview) .cp-sheet { background: var(--surface); }
+:is(#communiquePreview, #subsMailPreview) .cp-recipients {
   padding: 10px 14px; background: var(--paper); border-bottom: 1px solid var(--paper-200);
   font-family: var(--f-mono); font-size: 9.5px; letter-spacing: .04em; color: var(--ink-500);
   display: flex; gap: 6px; align-items: baseline; line-height: 1.5;
 }
-#communiquePreview .cp-recipients b { color: var(--gold-700); font-weight: 700; }
-#communiquePreview .cp-attach { display: flex; align-items: center; gap: 7px; padding: 8px 14px; background: var(--paper); border-bottom: 1px solid var(--paper-200); font-family: var(--f-sans); font-size: 11px; color: var(--ink-600); }
-#communiquePreview .cp-attach .cp-attach-glyph { font-size: 12px; color: var(--gold-700); }
-#communiquePreview .cp-attach .cp-attach-mode { margin-left: auto; font-family: var(--f-mono); font-size: 9px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--gold-700); background: var(--gold-100); border-radius: 999px; padding: 2px 7px; }
+:is(#communiquePreview, #subsMailPreview) .cp-recipients b { color: var(--gold-700); font-weight: 700; }
+:is(#communiquePreview, #subsMailPreview) .cp-attach { display: flex; align-items: center; gap: 7px; padding: 8px 14px; background: var(--paper); border-bottom: 1px solid var(--paper-200); font-family: var(--f-sans); font-size: 11px; color: var(--ink-600); }
+:is(#communiquePreview, #subsMailPreview) .cp-attach .cp-attach-glyph { font-size: 12px; color: var(--gold-700); }
+:is(#communiquePreview, #subsMailPreview) .cp-attach .cp-attach-mode { margin-left: auto; font-family: var(--f-mono); font-size: 9px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--gold-700); background: var(--gold-100); border-radius: 999px; padding: 2px 7px; }
 
 /* The composer sits on a single sheet of stationery */
 #communiqueContent {
@@ -1563,7 +1563,7 @@ body.view-only #apolEmHint { display: none !important; }
   background: var(--gold-100); border-radius: 4px; padding: 1px 5px;
 }
 /* Resolved first-name token in the live letterhead preview */
-#communiquePreview .cp-merge {
+:is(#communiquePreview, #subsMailPreview) .cp-merge {
   background: var(--gold-100); color: var(--gold-700); border-bottom: 1px dashed var(--gold-300);
   border-radius: 3px; padding: 0 3px; font-weight: 600;
 }
@@ -2415,7 +2415,6 @@ body.year-archived #dashRangeSeg [data-range="month"] { display: none !important
 .subs-checks { display: flex; flex-wrap: wrap; gap: 8px; }
 .subs-names { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
 .subs-names span { font-size: 11.5px; padding: 3px 9px; border-radius: 999px; background: var(--paper-100); border: 1px solid var(--paper-200); color: var(--ink-700); }
-.subs-mail { width: 100%; height: 440px; border: 1px solid var(--paper-200); border-radius: 12px; background: var(--surface); display: block; }
 .subs-recent-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 11px 0; border-top: 1px solid var(--paper-200); }
 .subs-recent-row:first-child { border-top: none; padding-top: 0; }
 .subs-recent-row .what { font-size: 12.5px; color: var(--ink); }
