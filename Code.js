@@ -7713,28 +7713,47 @@ function buildGroupMessage_(mem) { return bdFill_(bdPick_(mem).group, mem); }
  * the birthday reminders. Kept as one trigger so we don't add a second time-based job.
  */
 function dailyTasks_() {
-  try { dailySchemaCheck_(); } catch (e) { Logger.log("Schema check: " + e); }
+  // Each step is timed, and one line goes to the log at the end, so a slow morning in
+  // Executions can be explained: click the run to see it. console.log goes to Cloud logging,
+  // which is what the Executions page shows; Logger.log is kept for the step errors as before.
+  var t0 = Date.now(), parts = [];
+  function step(label, fn) {
+    var s = Date.now(), note = "";
+    try { note = fn() || ""; }
+    catch (e) { note = "failed: " + e; Logger.log(label + ": " + e); }
+    parts.push(label + " " + ((Date.now() - s) / 1000).toFixed(1) + "s" + (note ? " (" + note + ")" : ""));
+  }
+  step("Schema check", function () { dailySchemaCheck_(); });
   // Early on purpose: the day-before warning matters on one day a year, and must not be the
   // step that's cut off if the job runs long.
-  try { subsDailyTasks_(getLiveSpreadsheet_()); } catch (e) { Logger.log("Subscriptions: " + e); }
-  try { autoCloseUnneededApologies_(getSpreadsheet_()); } catch (e) { Logger.log("Apology cleanup: " + e); }
-  try { syncConsecutiveAuOffenses_(getSpreadsheet_()); } catch (e) { Logger.log("AU sweep: " + e); }
-  try { syncAutomaticRewards_(getSpreadsheet_()); } catch (e) { Logger.log("Reward sweep: " + e); }
+  step("Subscriptions", function () {
+    var r = subsDailyTasks_(getLiveSpreadsheet_()) || {};
+    return "warned " + (r.warned || 0) + ", flagged " + (r.flagged || 0) + ", restored " + (r.restored || 0) +
+           (r.stoppedAt ? ", stopped early at " + r.stoppedAt : "");
+  });
+  step("Apology cleanup", function () { autoCloseUnneededApologies_(getSpreadsheet_()); });
+  step("AU sweep", function () { syncConsecutiveAuOffenses_(getSpreadsheet_()); });
+  step("Reward sweep", function () { syncAutomaticRewards_(getSpreadsheet_()); });
   // Attachment retention runs weekly (Sundays) - daily Drive scanning is wasteful.
-  try {
-    if (new Date().getDay() === 0) sweepAttachmentRetention_(false);
-  } catch (e) { Logger.log("Attachment retention: " + e); }
-  try { dailyBirthdayReminder_(); } catch (e) { Logger.log("Birthday: " + e); }
-  try { dailyYearCheck_(); } catch (e) { Logger.log("Year check: " + e); }
+  if (new Date().getDay() === 0) step("Attachment retention", function () { sweepAttachmentRetention_(false); });
+  step("Birthdays", function () {
+    var r = dailyBirthdayReminder_() || {};
+    return r.today || r.tomorrow ? r.today + " today, " + r.tomorrow + " tomorrow" + (r.cards ? ", " + r.cards + " card(s) sent" : "") : "";
+  });
+  step("Year check", function () { dailyYearCheck_(); });
+  var quota = "";
+  try { quota = " · emails left today: " + MailApp.getRemainingDailyQuota(); } catch (e) {}
+  console.log("dailyTasks_ " + ((Date.now() - t0) / 1000).toFixed(1) + "s · " + parts.join(" · ") + quota);
 }
 
 function dailyBirthdayReminder_() {
   var win      = getUpcomingBirthdays_(1);
   var today    = win.filter(function (m) { return m.daysAway === 0; });
   var tomorrow = win.filter(function (m) { return m.daysAway === 1; });
-  if (!today.length && !tomorrow.length) return;
+  if (!today.length && !tomorrow.length) return { today: 0, tomorrow: 0, cards: 0 };
 
-  if (getAutoSendBirthdayCard_()) today.forEach(function (m) { try { sendBirthdayCard_(m); } catch (e) { Logger.log(e); } });
+  var cards = 0;
+  if (getAutoSendBirthdayCard_()) today.forEach(function (m) { try { sendBirthdayCard_(m); cards++; } catch (e) { Logger.log(e); } });
 
   var subjBits = [];
   if (today.length)    subjBits.push(today.length + " today");
@@ -7745,6 +7764,7 @@ function dailyBirthdayReminder_() {
     "\uD83C\uDF82 Chorale birthdays \u2014 " + subjBits.join(" / "),
     "Birthday reminders",
     { htmlBody: bdCoordinatorEmail_(today, tomorrow), name: EMAIL_FROM_NAME });
+  return { today: today.length, tomorrow: tomorrow.length, cards: cards };
 }
 
 function bdCoordinatorEmail_(today, tomorrow) {
@@ -12535,10 +12555,10 @@ function subsDailyTasks_(ss) {
   if (!ctx.fee && !ctx.rows.length) return { warned: 0, flagged: 0, restored: 0 };
   var tomorrow = subsAddDays_(ctx.today, 1);
   var eo = { label: ctx.year.label, sigKey: getSignaturePerson_("treasurer") ? "treasurer" : "general" };
-  var warned = 0, restored = 0, newly = [];
+  var warned = 0, restored = 0, newly = [], stoppedAt = "";
   var members = readAllMembers_(ss);
   for (var i = 0; i < members.length; i++) {
-    if (new Date().getTime() - t0 > 150000) { Logger.log("subsDailyTasks_: stopped early at " + i + " of " + members.length); break; }
+    if (new Date().getTime() - t0 > 150000) { stoppedAt = i + " of " + members.length; Logger.log("subsDailyTasks_: stopped early at " + stoppedAt); break; }
     var m = members[i], st = subsMemberStatus_(ctx, m);
     if (st.paused) {
       if (st.status === "Paid" || st.status === "Part paid" || st.status === "Committed") { if (subsRestoreIfPaused_(ss, m.name, "subscription already sorted")) restored++; }
@@ -12582,7 +12602,7 @@ function subsDailyTasks_(ss) {
       newly.forEach(function (n) { subsLog_(ss, n.st.name, n.key); flagged++; });
     }
   }
-  return { warned: warned, flagged: flagged, restored: restored };
+  return { warned: warned, flagged: flagged, restored: restored, stoppedAt: stoppedAt };
 }
 /** EDITOR - runs the daily subscriptions step now and logs what it did. Sends real emails. */
 function runSubscriptionsDailyNow() {
