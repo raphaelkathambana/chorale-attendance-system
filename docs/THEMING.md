@@ -1,7 +1,8 @@
 # Theming — light & dark mode
 
-**Audience:** anyone editing `Page.html` or `Scripts.html` (Claude Design), and anyone adding the
-preference endpoints to `Code.gs`. Read this before changing any colour.
+**Audience:** anyone editing `Page.html` or `Scripts.html` (the backend conversation since 9 Nov
+2026; Claude Design before), and anyone adding the preference endpoints to `Code.gs`. Read this
+before changing any colour.
 
 **Status:** live. Dark mode is on in production (`DARK_READY = true` since `e30f73c`). New UI on
 `main` is brought up to dark mode with the `dark-mode-sync` skill (§8). This file is the contract; the
@@ -317,9 +318,10 @@ use `outline` (no layout effect), not `border`.
 
 | File | Owner | Theming responsibility |
 | ------ | ------- | ------------------------ |
-| `Page.html` | Claude Design | Token block (light + dark), every CSS rule follows §3 |
-| `Scripts.html` | Claude Design | Generated HTML follows §3; Appearance control; applies `getUserRole().theme` and resolves `system`; calls `setThemePreference()` |
-| `Code.gs` | Claude (code) | `theme` field on `getUserRole()`, `getThemePreference()` / `setThemePreference()` — no colour lives server-side |
+| `Page.html` | Backend conversation (since 9 Nov 2026; Claude Design before, now retired) | Every CSS rule follows §3; the token block's values are the dark-mode session's |
+| `Scripts.html` | Backend conversation (since 9 Nov 2026; Claude Design before) | Generated HTML follows §3; Appearance control; applies `getUserRole().theme` and resolves `system`; calls `setThemePreference()` |
+| `Code.gs` | Backend conversation | `theme` field on `getUserRole()`, `getThemePreference()` / `setThemePreference()` — no colour lives server-side |
+| `tools/theme/*`, this file, the `dark-mode-sync` skill | Dark-mode session | Reviews each front-end drop (§8): lint, render, contrast audit, dark screenshots; colour-only fixes in `Page.html` / `Scripts.html`, handed back as the owner's baseline |
 | Email templates | — | Out of scope: never themed |
 
 ## 6. Values
@@ -414,6 +416,7 @@ Dev-only tooling in `tools/theme/`. These are `.cjs` files, so `clasp push` neve
 | `node tools/theme/lint.cjs` | Colour literals outside allowed regions (rule 1). Exit 1 if any. `--summary` for counts. |
 | `node tools/theme/lint.cjs --since <sha>` | Literals on lines added since `<sha>`, plus the judgment calls (rules 3–5, §3a). |
 | `node tools/theme/render.cjs [--scenario admin\|member\|member-failed\|superadmin]` | Light pixel-identical to `origin/main` (admin 44 screens, member 17, member-failed 3, superadmin 13; phone and desktop). Screens can set fixture state (role, year, `myApology`, `emergency`, `birthdays`, `yearStart`, `tplSave`) and boot fresh, hover a selector (`hover`), or show a call still in flight (a fixture returns `HOLD`; the screen is marked `waiting`); any screen still on a spinner or "Loading…" is reported, the `DARK_READY` gate holds (checked only while it's `false`), and dark screenshots for review. |
+| `node tools/theme/render.cjs --contrast …` | Also audits text contrast on every screen, light and dark (`contrast.cjs`): the computed text colour against the composited background, AA (4.5:1; 3:1 for large text). Lists what fails **only in dark** (dark mode's doing) apart from what fails in light too (the design's own). Skips text over gradients or images, dimmed (opacity < 0.9) and disabled text. Writes `contrast.json`. |
 
 **Allowed regions** are marked in the source rather than listed in the tool, so they move with
 the code: `theme-lint: off` … `theme-lint: on` around a block, or `theme-lint: allow` on one
