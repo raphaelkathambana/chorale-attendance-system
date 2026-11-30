@@ -157,7 +157,7 @@ const SCREENS = {
     // request, a rejoin from an unclear record, the roster's states, Edit Profile for an unclear
     // record, the conduct log loading, and the profile's Membership card and dialog.
     { id: "requests-tidy", state: { tidy: true }, go: "switchTab('requests')" },
-    { id: "requests-approving", state: { reqHold: "approve" }, waiting: true, go: ["switchTab('requests')", "adminApprove(2)"] },
+    { id: "requests-approving", state: { reqHold: "approve" }, waiting: true, go: ["switchTab('requests')", "window.prompt = function () { return ''; }; adminApprove(2)"] },
     { id: "requests-hiatus", state: { reqHiatus: true }, go: ["switchTab('requests')", "setRequestTypeFilter('changes')", "selectApology(9)"] },
     { id: "requests-rejoin-unclear", state: { reqHiatus: true }, go: ["switchTab('requests')", "setRequestTypeFilter('changes')", "selectApology(10)"] },
     { id: "member-detail-removed", state: { roster: "removed" }, go: "switchTab('members'); selectMember('Victor Otieno')" },
@@ -173,10 +173,11 @@ const SCREENS = {
       go: ["openYearPage()", "nyTyped(yearInfo.nextLabel); startNewYearNow()"] },
     { id: "year-start-again", state: { year: "available", yearStart: "already" }, go: ["openYearPage()", "nyTyped(yearInfo.nextLabel); startNewYearNow()"] },
     // Outcomes (18 Nov transitions), held on screen: they normally fold away after 0.7 s, so uxFold is
-    // stubbed for the shot. Approve (ok: list, detail pane, .apq-badge.is-ok), reject (bad), and Keep
+    // stubbed for the shot. Phones have no review-note box, so the note comes from prompt(), which
+    // headless Chromium dismisses (cancelling the decision): it's stubbed too. Approve (ok: list, detail pane, .apq-badge.is-ok), reject (bad), and Keep
     // removed on the reinstatement board (muted). And the offline bar.
-    { id: "requests-approved", fresh: true, go: ["switchTab('requests')", "uxFold = function () {}; adminApprove(2)"] },
-    { id: "requests-rejected", fresh: true, go: ["switchTab('requests')", "selectApology(1)", "uxFold = function () {}; adminReject(3)"] },
+    { id: "requests-approved", fresh: true, go: ["switchTab('requests')", "uxFold = function () {}; window.prompt = function () { return ''; }; adminApprove(2)"] },
+    { id: "requests-rejected", fresh: true, go: ["switchTab('requests')", "selectApology(1)", "uxFold = function () {}; window.prompt = function () { return ''; }; adminReject(3)"] },
     { id: "requests-kept-removed", fresh: true,
       go: ["switchTab('requests')", "uxFold = function () {}; window.confirm = function () { return true; }; keepRemovedFlagged('Victor Otieno', 0)"] },
     { id: "offline", fresh: true, go: ["switchTab('record')",
@@ -430,12 +431,14 @@ function contrastReport(light, dark, out) {
   for (const key of Object.keys(dark)) {
     const d = dark[key];
     checked += d.checked; for (const k in skipped) skipped[k] += d.skipped[k];
-    const inLight = new Set(((light[key] || {}).issues || []).map(i => i.sig + "|" + i.text));
+    // Matched on the element's selector path, not its text: some text differs by theme on purpose
+    // (the Appearance row says which theme it follows).
+    const inLight = new Set(((light[key] || {}).issues || []).map(i => i.sig));
     for (const i of d.issues) {
       const g = groups[i.sig] || (groups[i.sig] = Object.assign({}, i, { screens: new Set(), darkOnly: false }));
       if (i.ratio < g.ratio) Object.assign(g, { ratio: i.ratio, need: i.need, fg: i.fg, bg: i.bg, text: i.text, size: i.size });
       g.screens.add(key.replace(/^(mobile|desktop)-/, ""));
-      if (!inLight.has(i.sig + "|" + i.text)) g.darkOnly = true;
+      if (!inLight.has(i.sig)) g.darkOnly = true;
     }
   }
   const line = g => `  ${String(g.ratio).padStart(5)} < ${g.need}  ${g.fg} on ${g.bg}  ${g.size}px  ${g.sig}\n          "${g.text}"  (${[...g.screens].slice(0, 4).join(", ")}${g.screens.size > 4 ? ", +" + (g.screens.size - 4) : ""})`;
