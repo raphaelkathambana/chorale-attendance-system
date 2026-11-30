@@ -1,7 +1,8 @@
 # Theming — light & dark mode
 
-**Audience:** anyone editing `Page.html` or `Scripts.html` (Claude Design), and anyone adding the
-preference endpoints to `Code.gs`. Read this before changing any colour.
+**Audience:** anyone editing `Page.html` or `Scripts.html` (the backend conversation since 9 Nov
+2026; Claude Design before), and anyone adding the preference endpoints to `Code.gs`. Read this
+before changing any colour.
 
 **Status:** live. Dark mode is on in production (`DARK_READY = true` since `e30f73c`). New UI on
 `main` is brought up to dark mode with the `dark-mode-sync` skill (§8). This file is the contract; the
@@ -317,9 +318,10 @@ use `outline` (no layout effect), not `border`.
 
 | File | Owner | Theming responsibility |
 | ------ | ------- | ------------------------ |
-| `Page.html` | Claude Design | Token block (light + dark), every CSS rule follows §3 |
-| `Scripts.html` | Claude Design | Generated HTML follows §3; Appearance control; applies `getUserRole().theme` and resolves `system`; calls `setThemePreference()` |
-| `Code.gs` | Claude (code) | `theme` field on `getUserRole()`, `getThemePreference()` / `setThemePreference()` — no colour lives server-side |
+| `Page.html` | Backend conversation (since 9 Nov 2026; Claude Design before, now retired) | Every CSS rule follows §3; the token block's values are the dark-mode session's |
+| `Scripts.html` | Backend conversation (since 9 Nov 2026; Claude Design before) | Generated HTML follows §3; Appearance control; applies `getUserRole().theme` and resolves `system`; calls `setThemePreference()` |
+| `Code.gs` | Backend conversation | `theme` field on `getUserRole()`, `getThemePreference()` / `setThemePreference()` — no colour lives server-side |
+| `tools/theme/*`, this file, the `dark-mode-sync` skill | Dark-mode session | Reviews each front-end drop (§8): lint, render, contrast audit, dark screenshots; colour-only fixes in `Page.html` / `Scripts.html`, handed back as the owner's baseline |
 | Email templates | — | Out of scope: never themed |
 
 ## 6. Values
@@ -328,11 +330,11 @@ Light values are today's `:root`. Dark values:
 
 ```
 :root[data-theme="dark"]{color-scheme:dark;
---ink:#EDE8DD;--ink-700:#D6CFC1;--ink-600:#B5AC9D;--ink-500:#8C8478;--ink-400:#6B6058;--ink-300:#504840;--ink-200:#3A342E;
+--ink:#EDE8DD;--ink-700:#D6CFC1;--ink-600:#B5AC9D;--ink-500:#989083;--ink-400:#6B6058;--ink-300:#504840;--ink-200:#3A342E;
 --paper:#141210;--paper-100:#211D19;--paper-200:#2E2924;--paper-300:#403A33;
 --surface:#1A1714;--surface-sunk:#100E0C;--card:var(--surface);
 --gold:#C9A658;--gold-700:#D9BC72;--gold-500:#B39350;--gold-300:#5E4E25;--gold-100:#2A2316;
---crimson:#E04D56;--crimson-600:#EC7078;--crimson-500:#E8666E;--crimson-100:#2E1719;
+--crimson:#E45860;--crimson-600:#EC7078;--crimson-500:#E8666E;--crimson-100:#2E1719;
 --present:#6DB57B;--present-bg:#172A1C;
 --late-exc:#C9A658;--late-exc-bg:#2A2316;
 --late-unexc:#D9934A;--late-unexc-bg:#2B2015;
@@ -366,6 +368,9 @@ Added in stage 2. Light: `--crimson-rgb:182,32,42; --paper-rgb:251,247,238; --su
 Added in the `17bab8d` sync. Light: `--warning-fill:#8E6A2A; --present-line:#C7DBC4`. Dark:
 `--warning-fill:#8E6A2A; --present-line:#2F4F36`.
 Dark: `--crimson-rgb:224,77,86; --paper-rgb:20,18,16; --success:#4FAE7C`.
+Changed in the `c354932` sync (contrast audit, §7a): dark `--ink-500` `#8C8478` → `#989083` and dark
+`--crimson` `#E04D56` → `#E45860`, so secondary text on the tinted dark surfaces and crimson link text
+clear 4.5:1. `--crimson-rgb` stays `224,77,86`, so the crimson washes are unchanged. Light is unchanged.
 
 The light block is shared by `.theme-light`, `#communiquePreview .cp-sheet` and the dark-card
 islands (rule 4), so all of them get every light value plus `color-scheme:light` automatically.
@@ -375,7 +380,9 @@ Contrast (measured, WCAG 2.x):
 
 | Pair | Light | Dark |
 | ------ | ------- | ------ |
-| `--ink-500` on `--paper` | 5.71 | 5.06 |
+| `--ink-500` on `--paper` | 5.71 | 5.92 (was 5.06 with `#8C8478`) |
+| `--ink-500` on `--paper-100` / `--paper-200` / `--present-bg` / `--gold-100` / `--crimson-100` | 5.19 / 4.56 / 5.02 / 5.05 / 4.87 | 5.30 / 4.56 / 4.81 / 4.93 / 5.31 (were 4.53 / 3.90 / 4.11 / 4.21 / 4.54) |
+| `--crimson` text on `--paper` / `--paper-100` / `--crimson-100` | 6.08 / 5.53 / 5.19 | 5.22 / 4.67 / 4.68 (were 4.77 / 4.28 / 4.28 with `#E04D56`) |
 | `--ink-400` on `--paper` (muted / disabled only) | 3.45 | 3.06 |
 | `--ink-400` on `--paper-100` | 3.14 | 2.74 ⚠ (muted only, never body text) |
 | white on `--gold-fill` | 3.36 | 3.94 (pre-existing: large / bold text only) |
@@ -413,7 +420,8 @@ Dev-only tooling in `tools/theme/`. These are `.cjs` files, so `clasp push` neve
 | --------- | -------- |
 | `node tools/theme/lint.cjs` | Colour literals outside allowed regions (rule 1). Exit 1 if any. `--summary` for counts. |
 | `node tools/theme/lint.cjs --since <sha>` | Literals on lines added since `<sha>`, plus the judgment calls (rules 3–5, §3a). |
-| `node tools/theme/render.cjs [--scenario admin\|member\|member-failed\|superadmin]` | Light pixel-identical to `origin/main` (admin 44 screens, member 17, member-failed 3, superadmin 13; phone and desktop). Screens can set fixture state (role, year, `myApology`, `emergency`, `birthdays`, `yearStart`, `tplSave`) and boot fresh, hover a selector (`hover`), or show a call still in flight (a fixture returns `HOLD`; the screen is marked `waiting`); any screen still on a spinner or "Loading…" is reported, the `DARK_READY` gate holds (checked only while it's `false`), and dark screenshots for review. |
+| `node tools/theme/render.cjs [--scenario admin\|member\|member-failed\|superadmin]` | Light pixel-identical to `origin/main` (admin 94 screens, member 22, member-failed 3, superadmin 15; phone and desktop). Screens can set fixture state (role, year, `myApology`, `emergency`, `birthdays`, `yearStart`, `tplSave`) and boot fresh, hover a selector (`hover`), or show a call still in flight (a fixture returns `HOLD`; the screen is marked `waiting`); any screen still on a spinner or "Loading…" is reported, the `DARK_READY` gate holds (checked only while it's `false`), and dark screenshots for review. |
+| `node tools/theme/render.cjs --contrast …` | Also audits text contrast on every screen, light and dark (`contrast.cjs`): the computed text colour against the composited background, AA (4.5:1; 3:1 for large text). Lists what fails **only in dark** (dark mode's doing) apart from what fails in light too (the design's own). Skips text over gradients or images, dimmed (opacity < 0.9) and disabled text. Writes `contrast.json`. |
 
 **Allowed regions** are marked in the source rather than listed in the tool, so they move with
 the code: `theme-lint: off` … `theme-lint: on` around a block, or `theme-lint: allow` on one
@@ -446,3 +454,4 @@ newest row's commit is `$LAST` for the next sync.
 | 2026-10-29 | `33bf48d` | Post-merge. PR #2 merged (`bc3a5a6`). Design's drop `33bf48d` (`DESIGN-reply-D12-D13.md`): D12 (Requests queue pill and apology detail badge → `--crimson-fill` + `--on-accent`) and D13 (`.bbtn--accent` fill 85% accent + black, border mix 76% → 72%). `Code.js` unchanged. | Lint 0, no judgment calls. No colour work needed: Design used the tokens. **Drop check vs `bc3a5a6`:** light identical on all 134 renders with the D12 and D13 entries applied (§3b); without the D13 entry, only the six birthday card renders differ (Δ32, the 15% darkening), so nothing else changed. Design's `Scripts.html` is byte-identical to the D12 simulation proven in the previous row. Design's contrast for white on the new fill checked: 4.52–8.67:1 on all seven accents. All five accepted entries now match `main` too, so they no longer apply. No new tokens, fixtures or screens. |
 | 2026-11-03 | `e30f73c` | `e30f73c`: `DARK_READY = true`, the only change to `Page.html`. Tested on desktop and phone, deployed. Also on `main`, not synced in this row: `d53681c` and `74174f5`, backend only (`Code.js`). | **Stage 4 done; dark mode is live.** No colour work: lint 0. With the gate open, `render.cjs` skips the gated check by itself and the light comparison still runs (checked). **Left for the next sync** (Design's 3 Nov drop: a Templates screen in the communiqué area and a waiting state on the Chorale year page's Start button), which diffs `Code.js` from `e30f73c`: new `getCommuniqueTemplates`, `getCommuniqueTemplate`, `saveCommuniqueTemplate` and `deleteCommuniqueTemplate` need fixtures once the Templates screen calls them; `getCommuniqueDraft` gains `kind` (`"draft"`/`"template"`, plus `name` and `canEdit` for a template); `saveCommuniqueDraft` now shares its save path with templates; `startNewYear`'s second-Start refusal text changed; `diagnosePastYears` is an editor diagnostic, not UI. From now on, a Design drop is deployed only after its sync is merged (skill step 6). |
 | 2026-11-04 | `4b7f9a4` | Backend `d53681c`, `74174f5` (`Code.js`: communiqué templates, past-year fix, second-Start message) and Design's 3 Nov drop `4b7f9a4` (`DESIGN-reply-Nov03.md`): a Templates sub-tab between Drafts and Scheduled (Use / Edit / Delete, the row marked while in the composer), "Save as template" with a name dialog (duplicate-name note), a template strip in the composer (using a copy, or editing with Update template and the refused-update panel), and on the Chorale year page Start's waiting state (busy button, Approve/Reject disabled, a running note) and the notice when Start is pressed again. D14: `.bbtn--accent:hover` darkens. | Lint 0, no judgment calls; no colour work: every new rule uses tokens that have dark values. **Light identical to `main` on all 154 renders** (admin 88, member 34, member-failed 6, superadmin 26). **Drop check vs `74174f5`:** member, member-failed and superadmin identical; admin 62 of 88 identical with D14 applied. Of the other 26, 18 are the new screens (absent before the drop) and 8 are existing screens, each traced to the announced UI with no colour change: the sub-tab bar re-spaced for a fourth tab (compose, drafts; on phones 12.5px text and tighter padding), "Save as template" in the actions row (on phones Save draft and Save as template share a row and Send goes full width, 52px taller), and the Start hint's copy on the year page ("a minute or two" → "a few minutes"). **D14** accepted (§3b) and proven with a hover screen: identical with the entry; without it only the hovered button differs (Δ28). It also fixes hover contrast: white text on the old `brightness(1.06)` hover was 4.09:1 on `#1D9E75` and 4.46:1 on `#BA7517`; with `0.94` it is 5.01 and 5.44. Fixtures: `getCommuniqueTemplates`, `getCommuniqueTemplate`, `saveCommuniqueTemplate` (stale refusal behind `tplSave`), `startNewYear` in flight or refused as already started (`yearStart`); `getCommuniqueDraft` gains `kind`, `saveCommuniqueDraft` returns `savedLabel`. Screens: +10 admin (templates list, use, edit, current, name dialog, refused update, section admin; Start in flight, Start again; hovered birthday button). `render.cjs`: `HOLD` and `waiting` for in-flight states, `hover`. Dark review: every new surface reads correctly; the email preview stays light (rule 8). |
+| 2026-11-30 | `c354932` | PR #5: the front end now written by the backend conversation (Claude Design retired; `FRONTEND-handover-Nov09/11/18/19.md`). Subscriptions Stages 1–3 (Subscriptions tab and Treasurer views, the member card and dialogs, the My attendance line, the paused sign-in screen, past years, carried balances), membership records and hiatus / leave requests (records to tidy, roster states, the Membership card), busy → outcome → fold transitions, loading states, the offline bar, and the reminder on the letterhead preview. | Lint 0 literals; **5 judgment calls** the handovers' `--summary` couldn't show, all kept: the two `.subs-bar` fills are bars (§2a), and the ink header, gold seam and `--paper` title sit inside the reminder's `.cp-sheet.theme-light` island. The reminder island checked: the sheet is light through `.theme-light`, every `.cp-*` rule moved to `:is(#communiquePreview, #subsMailPreview)`, and no dark-only rule names `#communiquePreview` alone. **Drop check vs `4b7f9a4`:** every screen that existed is light-identical except `requests` (admin and Super Admin), which differs exactly as the 18 Nov handover says (board copy, Keep removed, the open request shown selected); the rest are new screens. **New contrast audit** (`render.cjs --contrast`, 23,276 text elements): every dark-only failure was one of two tokens, so both dark values were lifted (§6): `--ink-500` `#8C8478` → `#989083` (secondary text on tinted surfaces: the Subscriptions summary cards, Requests counts, the VIEW ONLY badges, probation cells, 3.90–4.21 → ≥4.56) and `--crimson` `#E04D56` → `#E45860` (crimson text on dark tints: "Submit apology →", "File an emergency apology →", "File →", the Record offense "!" mark, 4.28 → 4.67). Of the 11 elements, only the two `.subs-kpi` lines came with this drop; the other 9 were already on `main` and earlier syncs missed them (they needed a measurement, not a lint). After the lift: nothing fails only in dark, and **light is identical to `main` on every render (268: admin 188, member 44, member-failed 6, superadmin 30)**. Named classes checked in dark: `.ux-done` ok / bad / muted 6.17 / 5.71 / 6.41, `.offline-bar` 6.50, `.md-state-note` 7.46, `.mship-*` ≥6.08, `.tidy-*` ≥4.83, the crimson "Removed" choice (`.btn-crimson`) 6.50; `.apq-badge.is-muted` is unused today (its pair is 6.41). Hints after the lift (owner's request): `--ink-600` → `--ink-500` is still a clear step (1.41 between neighbours; light's is 1.61), checked on the Subscriptions table, the Requests list and the member panel. **For the owner:** text that fails in light too, 197 elements by colour pair with their screens, is in `docs/handoff/LIGHT-contrast-Nov30.md` (mostly `--ink-400` hints, 3.14–3.69:1, and `--present` on `--present-bg`, 4.00:1, e.g. `.ux-done.ok`). "Removed" stays two styles on purpose (Edit Profile matches its `btn-crimson`; the tidy panel's rows are compact `btn-export`): both pass. Screens: +4 admin (`requests-approved`, `-rejected`, `-kept-removed` hold the outcomes with `uxFold` stubbed; `offline`). `requests-approving`, `-approved` and `-rejected` stub `prompt()`: on phones it cancelled the decision, so their phone renders had shown nothing. Ownership (§5, the skill) follows the 9 Nov handover. |

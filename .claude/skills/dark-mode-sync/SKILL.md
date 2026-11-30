@@ -1,23 +1,24 @@
 ---
 name: dark-mode-sync
-description: Bring new UI from main up to dark mode. Use when the user says main has new or changed UI (from Claude Design or anyone else) that needs dark-mode equivalents, asks to "sync dark mode", "check main for new UI", "make the new screens work in dark mode", or before merging or deploying after a UI change. Finds colour that bypasses the design tokens, fixes it under docs/THEMING.md, proves light mode is pixel-identical and dark mode renders, and hands the result back to Design as its baseline.
+description: Bring new UI from main up to dark mode. Use when the user says main has new or changed UI (from the front-end owner or anyone else) that needs dark-mode equivalents, asks to "sync dark mode", "check main for new UI", "make the new screens work in dark mode", or before merging or deploying after a UI change. Finds colour that bypasses the design tokens, fixes it under docs/THEMING.md, proves light mode is pixel-identical and dark mode renders, and hands the result back to the front-end owner as its baseline.
 ---
 
 # Dark-mode sync
 
-Claude Design keeps changing `Page.html` and `Scripts.html` on `main`. This brings each change up
-to dark mode without changing how light mode looks. Then it hands the result back so Design's next
+The front-end owner keeps changing `Page.html` and `Scripts.html` on `main`: the backend conversation
+since 9 Nov 2026 (Claude Design before that, now retired). This brings each change up to dark mode
+without changing how light mode looks. Then it hands the result back so the owner's next
 edit starts from the tokenised files.
 
 **The rules live in `docs/THEMING.md`. Read it first, every time.** The agreement between the
-dark-mode session, Design and the backend is `docs/handoff/DARK-MODE-SYNC-PLAN.md`. This skill is
+dark-mode session, the front-end owner and the backend is `docs/handoff/DARK-MODE-SYNC-PLAN.md`. This skill is
 only the procedure. If the three disagree, THEMING.md wins.
 
 ## Who owns what
 
 | File | Owner | This skill may… |
 | ------ | ------- | ----------------- |
-| `Page.html`, `Scripts.html` | Claude Design | change **colour only** (tokens, island list, `theme-inverse` / `theme-light` classes) |
+| `Page.html`, `Scripts.html` | Backend conversation (since 9 Nov; Claude Design before) | change **colour only** (tokens, island list, `theme-inverse` / `theme-light` classes) |
 | `Code.js` | Backend conversation | **nothing**: `main`'s version always wins, and contract changes are requested from the backend |
 | `tools/theme/*`, `docs/THEMING.md`, this skill | Dark-mode session | anything |
 
@@ -28,6 +29,7 @@ only the procedure. If the three disagree, THEMING.md wins.
 | `node tools/theme/lint.cjs` | Every colour literal outside the allowed regions in `Page.html` / `Scripts.html`. Once the sweep is complete this is 0. Any hit is UI with no dark equivalent. |
 | `node tools/theme/lint.cjs --since <sha>` | Literals on lines added since `<sha>`, plus **judgment calls**: new `background: var(--ink)`, `color: var(--paper)`, fg-token fills, active chips. |
 | `node tools/theme/render.cjs [--base <ref>] [--scenario admin\|member\|member-failed\|superadmin]` | Renders every screen in `SCREENS` × phone/desktop with sample data (`fixtures.cjs`). Fails if light mode differs from `<ref>` (default `origin/main`) or dark mode leaks past the `DARK_READY` gate. Writes dark screenshots and an `index.html` gallery to `$TMPDIR/theme-render` (or `--out`). |
+| `node tools/theme/render.cjs --contrast …` | Also audits text contrast on every screen in light and dark (`contrast.cjs`) and lists what fails **only in dark**: text dark mode made unreadable. |
 
 Allowed regions are marked in the source with `theme-lint: off` / `theme-lint: on`, or
 `theme-lint: allow` for a single line: the token blocks, email previews, and the signature palette.
@@ -44,7 +46,7 @@ Add a marker only for a THEMING.md §3 rule 8 exception. Never add one to silenc
 - `git log --oneline $LAST..origin/main -- Page.html Scripts.html Code.js`:
   - **Nothing** → say so and stop.
   - **Only `Code.js`** → no colour work. Do step 3b (fixtures) and step 5's render, record the sync,
-    and tell Design its files are current.
+    and tell the front-end owner its files are current.
   - **`Page.html` / `Scripts.html`** → full sync.
 
 ### 2. Bring the new UI in
@@ -53,8 +55,8 @@ Add a marker only for a THEMING.md §3 rule 8 exception. Never add one to silenc
 - **Conflicts:**
   - `Code.js`: take `main`'s version, wholesale (`git checkout --theirs Code.js` while merging
     main in). Never hand-merge it.
-  - `Page.html` / `Scripts.html`: Design's markup and layout always win. Take Design's version of
-    the line, then re-apply the token change on top. Never drop a Design change to keep a token
+  - `Page.html` / `Scripts.html`: the owner's markup and layout always win. Take the owner's version of
+    the line, then re-apply the token change on top. Never drop an owner's change to keep a token
     edit.
 
 ### 3. Find what needs a dark equivalent
@@ -64,7 +66,9 @@ Add a marker only for a THEMING.md §3 rule 8 exception. Never add one to silenc
 - `node tools/theme/lint.cjs --since $LAST` for the full list, plus the judgment calls.
 - Skim `git diff $LAST origin/main -- Page.html Scripts.html` too, for things the lint can't see:
   a new dark card built from `--ink`, an email preview, a new chart, a new tab or overlay.
-- Read Design's handoff for the drop: it lists the screens added or changed.
+- Read the owner's handoff for the drop (`docs/handoff/`): it lists the screens added or changed.
+  Its own lint count isn't the judgment-call check: `lint.cjs --summary` without `--since` counts
+  literals only, so always run `--since $LAST` yourself.
 
 **b. Fixtures**
 - `git diff $LAST origin/main -- Code.js`: list every new public function (no trailing `_`) and
@@ -82,7 +86,7 @@ For each hit, apply THEMING.md §3:
   (rule 4)? Ask: "should this be dark in light mode too?" A dark card becomes a light-token
   island: change its background to `var(--inverse)` and add its selector to the island list in
   the `Page.html` token header. For an inline-styled card in `Scripts.html`, add
-  `class="theme-inverse"` instead. Leave its content as Design wrote it.
+  `class="theme-inverse"` instead. Leave its content as the owner wrote it.
 - Text on a filled colour → `--on-accent` on a `*-fill` token (§2a).
 - An email preview → wrap it in `class="theme-light"` and mark its literals (rule 8).
 - SVG → `style="stroke:var(--…)"`, never `stroke="#…"` (rule 7).
@@ -90,8 +94,8 @@ For each hit, apply THEMING.md §3:
   `Code.js`. Adapt them on the client for dark mode, e.g. with `color-mix`, if they're used as text
   or icons on a dark surface.
 
-Change colour only. Don't reflow markup, rename classes or reformat lines Design wrote. Small
-diffs keep Design's next edit merging cleanly.
+Change colour only. Don't reflow markup, rename classes or reformat lines the owner wrote. Small
+diffs keep the owner's next edit merging cleanly.
 
 ### 5. Prove it
 - `node tools/theme/render.cjs`, plus `--scenario member` and `--scenario member-failed` if the
@@ -106,6 +110,9 @@ diffs keep Design's next edit merging cleanly.
   a light card on the dark page, dark text on a dark fill, a dark card that turned light (it's
   missing from the island list), unreadable status pills, a screen stuck on "Loading…"
   (a fixture is missing).
+- Run with `--contrast` on the new screens' scenarios. **Fails only in dark** lists text dark mode made
+  unreadable: fix each (a token's dark value or the right token, never a light change). "Fails in
+  light too" is the design's own; mention it, don't fix it here.
 - Check the render log at the end of the output for gaps.
 - `node tools/theme/lint.cjs` must not go up. The goal is 0.
 
@@ -119,12 +126,12 @@ diffs keep Design's next edit merging cleanly.
   - what you changed and why, especially rule 3 vs rule 4 calls
   - new tokens, if any
   - whether light mode is identical, yes or no
-  - anything that needs the user's or Design's eye
+  - anything that needs the user's or the owner's eye
   - dark screenshots of new screens, attached if the session can send files
-- **Hand back to Design.** If `Page.html` or `Scripts.html` changed, say plainly:
-  *"Send these two files to Design as its new baseline before its next edit."* Add a one-line list
-  of what changed. If nothing changed in them, say *"Design's files are current."*
-- **If `DARK_READY` is `true` on `main`:** remind the user to deploy the Design drop only after this
+- **Hand back to the front-end owner.** If `Page.html` or `Scripts.html` changed, say plainly:
+  *"Send these two files to the front-end owner as its new baseline before its next edit."* Add a
+  one-line list of what changed. If nothing changed in them, say *"The owner's files are current."*
+- **If `DARK_READY` is `true` on `main`:** remind the user to deploy the drop only after this
   sync is merged.
 
 ## Don'ts
