@@ -330,11 +330,11 @@ Light values are today's `:root`. Dark values:
 
 ```
 :root[data-theme="dark"]{color-scheme:dark;
---ink:#EDE8DD;--ink-700:#D6CFC1;--ink-600:#B5AC9D;--ink-500:#8C8478;--ink-400:#6B6058;--ink-300:#504840;--ink-200:#3A342E;
+--ink:#EDE8DD;--ink-700:#D6CFC1;--ink-600:#B5AC9D;--ink-500:#989083;--ink-400:#6B6058;--ink-300:#504840;--ink-200:#3A342E;
 --paper:#141210;--paper-100:#211D19;--paper-200:#2E2924;--paper-300:#403A33;
 --surface:#1A1714;--surface-sunk:#100E0C;--card:var(--surface);
 --gold:#C9A658;--gold-700:#D9BC72;--gold-500:#B39350;--gold-300:#5E4E25;--gold-100:#2A2316;
---crimson:#E04D56;--crimson-600:#EC7078;--crimson-500:#E8666E;--crimson-100:#2E1719;
+--crimson:#E45860;--crimson-600:#EC7078;--crimson-500:#E8666E;--crimson-100:#2E1719;
 --present:#6DB57B;--present-bg:#172A1C;
 --late-exc:#C9A658;--late-exc-bg:#2A2316;
 --late-unexc:#D9934A;--late-unexc-bg:#2B2015;
@@ -368,6 +368,9 @@ Added in stage 2. Light: `--crimson-rgb:182,32,42; --paper-rgb:251,247,238; --su
 Added in the `17bab8d` sync. Light: `--warning-fill:#8E6A2A; --present-line:#C7DBC4`. Dark:
 `--warning-fill:#8E6A2A; --present-line:#2F4F36`.
 Dark: `--crimson-rgb:224,77,86; --paper-rgb:20,18,16; --success:#4FAE7C`.
+Changed in the `c354932` sync (contrast audit, §7a): dark `--ink-500` `#8C8478` → `#989083` and dark
+`--crimson` `#E04D56` → `#E45860`, so secondary text on the tinted dark surfaces and crimson link text
+clear 4.5:1. `--crimson-rgb` stays `224,77,86`, so the crimson washes are unchanged. Light is unchanged.
 
 The light block is shared by `.theme-light`, `#communiquePreview .cp-sheet` and the dark-card
 islands (rule 4), so all of them get every light value plus `color-scheme:light` automatically.
@@ -377,7 +380,9 @@ Contrast (measured, WCAG 2.x):
 
 | Pair | Light | Dark |
 | ------ | ------- | ------ |
-| `--ink-500` on `--paper` | 5.71 | 5.06 |
+| `--ink-500` on `--paper` | 5.71 | 5.92 (was 5.06 with `#8C8478`) |
+| `--ink-500` on `--paper-100` / `--paper-200` / `--present-bg` / `--gold-100` / `--crimson-100` | 5.19 / 4.56 / 5.02 / 5.05 / 4.87 | 5.30 / 4.56 / 4.81 / 4.93 / 5.31 (were 4.53 / 3.90 / 4.11 / 4.21 / 4.54) |
+| `--crimson` text on `--paper` / `--paper-100` / `--crimson-100` | 6.08 / 5.53 / 5.19 | 5.22 / 4.67 / 4.68 (were 4.77 / 4.28 / 4.28 with `#E04D56`) |
 | `--ink-400` on `--paper` (muted / disabled only) | 3.45 | 3.06 |
 | `--ink-400` on `--paper-100` | 3.14 | 2.74 ⚠ (muted only, never body text) |
 | white on `--gold-fill` | 3.36 | 3.94 (pre-existing: large / bold text only) |
