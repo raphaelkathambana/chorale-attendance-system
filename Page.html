@@ -77,16 +77,17 @@
   color-scheme: light;
   /* Ink (text/structure) */
   --ink: #14110F; --ink-700: #2A2522; --ink-600: #4A4239; --ink-500: #6B6058;
-  --ink-400: #8C8478; --ink-300: #B5AC9D; --ink-200: #D6CFC1;
+  --ink-400: #70695F; --ink-300: #B5AC9D; --ink-200: #D6CFC1;
   /* Paper (surfaces) */
   --paper: #FBF7EE; --paper-100: #F4ECD9; --paper-200: #E8DEC6; --paper-300: #D9CDB0;
   /* Crimson (alert/admin) */
   --crimson: #B6202A; --crimson-600: #9A1A23; --crimson-500: #C8333D; --crimson-100: #F6E1DE;
   /* Gold (accent/rank) */
-  --gold: #B08538; --gold-700: #8E6A2A; --gold-500: #C9A658; --gold-300: #E2C988; --gold-100: #F3E9CE;
+  --gold: #B08538; --gold-700: #816026; --gold-500: #C9A658; --gold-300: #E2C988; --gold-100: #F3E9CE;
   /* Attendance statuses (used by Scripts.html via var(--present), etc.) */
-  --present: #4A7C59;        --present-bg: #E1ECDF;
+  --present: #426F50;        --present-bg: #E1ECDF;
   --late-exc: #B08538;       --late-exc-bg: #F3E9CE;
+  --late-exc-ink: #816026;   /* Late badge text: --late-exc is a fill colour (bars, dots) and too light for text */
   --late-unexc: #C57730;     --late-unexc-bg: #F7E2CF;
   --absent-exc: #7A6F62;     --absent-exc-bg: #E8DEC6;
   --absent-unexc: #B6202A;   --absent-unexc-bg: #F6E1DE;
@@ -138,6 +139,7 @@
   --gold: #C9A658; --gold-700: #D9BC72; --gold-500: #B39350; --gold-300: #5E4E25; --gold-100: #2A2316;
   --present: #6DB57B;        --present-bg: #172A1C;
   --late-exc: #C9A658;       --late-exc-bg: #2A2316;
+  --late-exc-ink: #C9A658;
   --late-unexc: #D9934A;     --late-unexc-bg: #2B2015;
   --absent-exc: #A0968A;     --absent-exc-bg: #28241F;
   --absent-unexc: #E8666E;   --absent-unexc-bg: #2E1719;
@@ -409,7 +411,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--g
 .status-badge { font-family: var(--f-sans); font-size: 11px; font-weight: 600; padding: 3px 9px 4px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .status-badge::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
 .status-badge.Present { background: var(--present-bg); color: var(--present); }
-.status-badge.Late    { background: var(--late-exc-bg); color: var(--late-exc); }
+.status-badge.Late    { background: var(--late-exc-bg); color: var(--late-exc-ink); }
 .status-badge.Absent  { background: var(--absent-unexc-bg); color: var(--absent-unexc); }
 
 /* ── 5. TAB-SPECIFIC ────────────────────────────────────────────────────── */
@@ -1786,6 +1788,8 @@ body.view-only #myAttEmergencyDoor { display: none !important; }
 .yr-due-go { padding: 10px 16px; font-size: 13px; white-space: nowrap; }
 /* Sidebar / More-sheet marker while the window is open */
 .nav-item[data-tab="year"].is-due .hint { color: var(--gold-700); display: flex; align-items: center; gap: 6px; }
+/* Selected, the item is ink: its hint takes the same light gold as every other selected item. */
+.nav-item[data-tab="year"].is-due.active .hint { color: var(--gold-300); }
 .nav-item[data-tab="year"].is-due .yr-dot { width: 6px; height: 6px; box-shadow: 0 0 0 3px var(--gold-100); }
 #tabNav [data-tab="year"].is-due .glyph, #moreSheet [data-tab="year"].is-due .glyph { color: var(--gold-700); }
 
