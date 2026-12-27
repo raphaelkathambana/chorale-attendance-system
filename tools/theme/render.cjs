@@ -8,11 +8,15 @@
  *           base first, so only UNEXPECTED light changes are reported.
  *   gated   While DARK_READY is false, a dark-OS device with a saved "dark" preference must
  *           still get light: compared pixel-for-pixel against the working tree's light render.
+ *           Skipped (not rendered) once DARK_READY is true.
  *   dark    The working tree with dark mode previewed. Not compared against anything — these
  *           are the screenshots to review by eye (index.html shows light and dark side by side).
  *
  *   node tools/theme/render.cjs [--base <git-ref>] [--out <dir>] [--scenario admin|member|member-failed|superadmin]
- *                               [--screens record,sessions,…] [--no-base]
+ *                               [--screens record,sessions,…] [--no-base] [--contrast]
+ *
+ *   --contrast  also audit text contrast in light and dark (contrast.cjs) and list what fails only
+ *               in dark: text dark mode made unreadable. Results in <out>/contrast.json.
  *
  * Exit code 1 on any unexpected light difference or a failed gated check.
  * Needs Playwright with Chromium (preinstalled in Claude Code cloud sessions). `.cjs` so
@@ -23,6 +27,7 @@ const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const { fixtures, FIXED_NOW, MY_APOLOGY } = require("./fixtures.cjs");
+const { audit: contrastAudit } = require("./contrast.cjs");
 
 function loadPlaywright() {
   const tries = ["playwright", "/opt/node-tools/node_modules/playwright", process.env.PLAYWRIGHT_MODULE].filter(Boolean);
@@ -152,7 +157,7 @@ const SCREENS = {
     // request, a rejoin from an unclear record, the roster's states, Edit Profile for an unclear
     // record, the conduct log loading, and the profile's Membership card and dialog.
     { id: "requests-tidy", state: { tidy: true }, go: "switchTab('requests')" },
-    { id: "requests-approving", state: { reqHold: "approve" }, waiting: true, go: ["switchTab('requests')", "adminApprove(2)"] },
+    { id: "requests-approving", state: { reqHold: "approve" }, waiting: true, go: ["switchTab('requests')", "window.prompt = function () { return ''; }; adminApprove(2)"] },
     { id: "requests-hiatus", state: { reqHiatus: true }, go: ["switchTab('requests')", "setRequestTypeFilter('changes')", "selectApology(9)"] },
     { id: "requests-rejoin-unclear", state: { reqHiatus: true }, go: ["switchTab('requests')", "setRequestTypeFilter('changes')", "selectApology(10)"] },
     { id: "member-detail-removed", state: { roster: "removed" }, go: "switchTab('members'); selectMember('Victor Otieno')" },
@@ -167,6 +172,16 @@ const SCREENS = {
     { id: "year-starting", state: { year: "pending", yearStart: "running" }, waiting: true,
       go: ["openYearPage()", "nyTyped(yearInfo.nextLabel); startNewYearNow()"] },
     { id: "year-start-again", state: { year: "available", yearStart: "already" }, go: ["openYearPage()", "nyTyped(yearInfo.nextLabel); startNewYearNow()"] },
+    // Outcomes (18 Nov transitions), held on screen: they normally fold away after 0.7 s, so uxFold is
+    // stubbed for the shot. Phones have no review-note box, so the note comes from prompt(), which
+    // headless Chromium dismisses (cancelling the decision): it's stubbed too. Approve (ok: list, detail pane, .apq-badge.is-ok), reject (bad), and Keep
+    // removed on the reinstatement board (muted). And the offline bar.
+    { id: "requests-approved", fresh: true, go: ["switchTab('requests')", "uxFold = function () {}; window.prompt = function () { return ''; }; adminApprove(2)"] },
+    { id: "requests-rejected", fresh: true, go: ["switchTab('requests')", "selectApology(1)", "uxFold = function () {}; window.prompt = function () { return ''; }; adminReject(3)"] },
+    { id: "requests-kept-removed", fresh: true,
+      go: ["switchTab('requests')", "uxFold = function () {}; window.confirm = function () { return true; }; keepRemovedFlagged('Victor Otieno', 0)"] },
+    { id: "offline", fresh: true, go: ["switchTab('record')",
+      "Object.defineProperty(navigator, 'onLine', { configurable: true, get: function () { return false; } }); window.dispatchEvent(new Event('offline'))"] },
     // Last (it leaves the mouse there): a birthday "Send card" button hovered, the .bbtn--accent:hover change (§3b).
     { id: "birthdays-hover", fresh: true, go: "switchTab('birthdays')", hover: "#bp-amani_wanjiru_example_org .bperson__actions .bbtn--accent" },
   ],
@@ -224,6 +239,7 @@ function parseArgs(argv) {
     else if (a === "--scenario") o.scenario = argv[++i];
     else if (a === "--screens") o.screens = argv[++i].split(",");
     else if (a === "--no-base") o.noBase = true;
+    else if (a === "--contrast") o.contrast = true;
     else if (a === "-h" || a === "--help") { console.log(fs.readFileSync(__filename, "utf8").split("*/")[0]); process.exit(0); }
   }
   o.out = path.resolve(o.out || path.join(process.env.TMPDIR || "/tmp", "theme-render"));
@@ -273,7 +289,7 @@ const MODES = {
 };
 
 async function renderAll(browser, html, label, mode, screens, out, extraCss) {
-  const m = MODES[mode], state = {}, fx = fixtures(label.scenario, state), shots = {}, log = [];
+  const m = MODES[mode], state = {}, fx = fixtures(label.scenario, state), shots = {}, log = [], audits = {};
   const file = path.join(out, `${label.name}-${mode}.html`);
   let page = html.replace("</head>", STUB + (extraCss ? `<style>${extraCss}</style>` : "") + "</head>");
   fs.writeFileSync(file, page);
@@ -337,13 +353,14 @@ async function renderAll(browser, html, label, mode, screens, out, extraCss) {
       const shot = path.join(out, `${label.name}-${mode}-${vp.id}-${s.id}.png`);
       await p.screenshot({ path: shot, fullPage: true, animations: "disabled", caret: "hide" });
       shots[`${vp.id}-${s.id}`] = shot;
+      if (label.contrast && mode !== "gated") audits[`${vp.id}-${s.id}`] = await p.evaluate(contrastAudit);
       const errs = await p.evaluate(() => window.__handlerErrors.splice(0));
       errs.forEach(e => log.push(`[${vp.id} ${s.id}] ${e}`));
     }
     if (mode === "gated") label.enabledWithoutPreview = await p.evaluate(() => !!(window.ScTheme && window.ScTheme.enabled()));
     await ctx.close();
   }
-  return { shots, log };
+  return { shots, log, audits };
 }
 
 // accepted-light-changes.css: one entry per intended light-mode change, each opened by a comment
@@ -405,6 +422,34 @@ ${rows.map(r => `<h2>${r.key}${r.status ? " — " + r.status : ""}</h2><div clas
   fs.writeFileSync(path.join(out, "index.html"), html);
 }
 
+// --contrast: group failures by element (its selector path) across screens, and split them into
+// "fails only in dark" (dark mode's doing: fix these) and "fails in light too" (the design's own).
+function contrastReport(light, dark, out) {
+  fs.writeFileSync(path.join(out, "contrast.json"), JSON.stringify({ light, dark }, null, 1));
+  const groups = {}, skipped = { image: 0, dimmed: 0, disabled: 0 };
+  let checked = 0;
+  for (const key of Object.keys(dark)) {
+    const d = dark[key];
+    checked += d.checked; for (const k in skipped) skipped[k] += d.skipped[k];
+    // Matched on the element's selector path, not its text: some text differs by theme on purpose
+    // (the Appearance row says which theme it follows).
+    const inLight = new Set(((light[key] || {}).issues || []).map(i => i.sig));
+    for (const i of d.issues) {
+      const g = groups[i.sig] || (groups[i.sig] = Object.assign({}, i, { screens: new Set(), darkOnly: false }));
+      if (i.ratio < g.ratio) Object.assign(g, { ratio: i.ratio, need: i.need, fg: i.fg, bg: i.bg, text: i.text, size: i.size });
+      g.screens.add(key.replace(/^(mobile|desktop)-/, ""));
+      if (!inLight.has(i.sig)) g.darkOnly = true;
+    }
+  }
+  const line = g => `  ${String(g.ratio).padStart(5)} < ${g.need}  ${g.fg} on ${g.bg}  ${g.size}px  ${g.sig}\n          "${g.text}"  (${[...g.screens].slice(0, 4).join(", ")}${g.screens.size > 4 ? ", +" + (g.screens.size - 4) : ""})`;
+  const all = Object.values(groups).sort((a, b) => a.ratio - b.ratio);
+  const darkOnly = all.filter(g => g.darkOnly), both = all.filter(g => !g.darkOnly);
+  console.log(`\nContrast (dark): ${checked} text elements checked; skipped ${skipped.image} over an image or gradient, ` +
+    `${skipped.dimmed} dimmed on purpose, ${skipped.disabled} disabled.`);
+  console.log(darkOnly.length ? `Fails only in dark (${darkOnly.length}):\n` + darkOnly.map(line).join("\n") : "Nothing fails only in dark.");
+  if (both.length) console.log(`Fails in light too, so not dark mode's doing (${both.length}):\n` + both.map(line).join("\n"));
+}
+
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   const screens = (SCREENS[o.scenario] || SCREENS.admin).filter(s => !o.screens || o.screens.includes(s.id));
@@ -414,12 +459,14 @@ async function main() {
   const browser = await chromium.launch({ args: ["--disable-gpu", "--disable-partial-raster", "--disable-skia-runtime-opts",
     "--disable-lcd-text", "--font-render-hinting=none", "--force-color-profile=srgb", "--disable-threaded-animation"] });
   const accepted = parseAccepted(fs.readFileSync(path.join(__dirname, "accepted-light-changes.css"), "utf8"));
-  const head = { name: "head", scenario: o.scenario }, base = { name: "base", scenario: o.scenario };
+  const head = { name: "head", scenario: o.scenario, contrast: !!o.contrast }, base = { name: "base", scenario: o.scenario };
 
   const headHtml = buildPage(readWorking);
   const results = {};
   results.light = await renderAll(browser, headHtml, head, "light", screens, o.out);
-  results.gated = await renderAll(browser, headHtml, head, "gated", screens, o.out);
+  // The gate check only means something while dark mode is off for everyone.
+  if (/var\s+DARK_READY\s*=\s*true\b/.test(headHtml)) head.enabledWithoutPreview = true;
+  else results.gated = await renderAll(browser, headHtml, head, "gated", screens, o.out);
   results.dark = await renderAll(browser, headHtml, head, "dark", screens, o.out);
   // An accepted change is applied to the base only when the files being checked have it and the
   // base doesn't yet. Once the base catches up the entry retires itself and the comparison is exact.
@@ -457,6 +504,7 @@ async function main() {
   const logs = ["light", "dark", "base"].flatMap(k => (results[k] ? results[k].log.map(l => `${k}: ${l}`) : []));
   if (logs.length) console.log("\nRender log (fixture gaps show up here — see fixtures.cjs):\n  " + [...new Set(logs)].join("\n  "));
   gallery(o.out, rows);
+  if (o.contrast) contrastReport(results.light.audits, results.dark.audits, o.out);
   console.log(`\nReview dark screenshots: ${path.join(o.out, "index.html")}`);
   console.log(failures ? `\n${failures} problem(s).` : "\nAll light and gate checks passed.");
   await browser.close();
