@@ -23,17 +23,21 @@ with zero hosting costs and enterprise-grade features.
 
 | | Feature | Highlights |
 | --- | --- | --- |
-| 🗓️ | **Attendance recording** | Five-status model (Present · Late Excused · Late Unexcused · Absent Excused · Absent Unexcused), multi-section sessions, meeting support, overwrite-safe re-recording |
-| 📊 | **Group Dashboard** | Attendance rate & trend chart with hover analytics, per-session averages, momentum indicator (improving/declining), absenteeism rate, apology analytics |
-| 🧾 | **Sessions hub** | Every practice & meeting with stats, editable registers, CSV export |
-| ⚖️ | **Points & scoreboard** | Attendance points, per-offense penalties, competitive/dense ranking modes |
+| 🗓️ | **Attendance recording** | Five-status model (Present · Late Excused · Late Unexcused · Absent Excused · Absent Unexcused), multi-section sessions, meetings, overwrite-safe re-recording, edit-conflict detection |
+| 📊 | **Group Dashboard** | Attendance rate and trend with hover analytics, per-session averages, momentum, absenteeism, apology analytics, part / section breakdowns |
+| 🧾 | **Sessions hub** | Every practice and meeting with stats, editable registers, CSV and print-to-PDF exports |
+| ⚖️ | **Points, rewards & scoreboard** | Attendance points, offenses and automatic 3-strike penalties, rewards (including automatic perfect-attendance awards), ranking modes |
 | 🚨 | **Early-warning system** | Flags members at 2+ consecutive unexcused absences *before* the automatic 3-strike offense fires |
-| 🎓 | **Probation pipeline** | 10-session evaluation window, segmented per-session progress bars, automatic pass / conditional / fail outcomes with templated emails |
-| 📝 | **Apologies & requests** | Per-session apologies with deadline checking, long-term (date-range) apologies, name-change / section-transfer / course-details requests with admin approval and full identity cascade |
-| 🎂 | **Birthdays** | Auto-detected from member records, in-app banner, festive email cards in 7 deterministic colourways, poster generation from a Google Slides template, coordinator digests, per-person message editing |
-| 📣 | **Communiqué** | Letterhead-branded bulk email to all / sections / individuals with batched sending (quota-safe at 100+ recipients) |
-| 🧑‍💼 | **Role-based access** | Admin → Section Admin → Elevated Member (rep-groups by choir part / instrument family) → Member |
-| 🪪 | **Onboarding** | Self-service member onboarding with resume support, passport photo upload, admin notification emails |
+| 🎓 | **Probation pipeline** | Evaluation window with per-session progress bars, automatic pass / conditional / fail outcomes with templated emails, correction flags when attendance is fixed after the result |
+| 📝 | **Apologies & requests** | Per-session apologies with a deadline, emergency apologies, long-term (date-range) apologies; name-change, section-transfer, course-details, rejoin and hiatus / leave requests with admin approval |
+| 🪪 | **Membership** | Self-service onboarding, member profiles, hiatus and removal states, reinstatement and rejoining, a tidy-up panel for records edited by hand in the sheets |
+| 💳 | **Subscriptions** | A Treasurer role: yearly fee, members submit their M-Pesa confirmation, statuses (Due · Paid · Part paid · Committed · Unpaid), reminders, pausing unpaid members, balances carried into the next year |
+| 🎂 | **Birthdays** | Auto-detected from member records, in-app banner, email cards in rotating colourways, posters from a Google Slides template, coordinator digests |
+| 📣 | **Communiqué** | Letterhead-branded email to all / sections / individuals: name tokens, rich text, signatures, attachments, drafts, reusable templates, scheduled sending |
+| 📅 | **Chorale years** | A new year is started from the app (from 1 November): records start fresh while members carry over; past years stay viewable, read-only |
+| 🧑‍💼 | **Role-based access** | Admin → Section Admin → Elevated Member → Member, plus a view-only Super Admin and the Treasurer post |
+| 🗒️ | **Activity log** | Who recorded, approved, awarded, sent or changed what, and when, searchable in the app |
+| 🌗 | **Light & dark mode** | Per-user Light / Dark / System, built on one set of colour tokens |
 
 ## 🏛️ Architecture
 
@@ -44,18 +48,18 @@ flowchart LR
         S[Scripts.html<br/>client logic]
     end
     subgraph Server["⚙️ Apps Script backend"]
-        C[Code.gs<br/>~4.6k lines]
+        C[Code.gs<br/>Code.js in this repo]
         T[Email templates<br/>letterhead system]
     end
     subgraph Data["📊 Google Sheets (database)"]
         M[(Members)]
         MD[(Member Details)]
         A[(Attendance)]
-        O[(Offenses)]
+        O[(Offenses · Rewards)]
         AP[(Apologies / Requests)]
-        MT[(Meetings · Schedule · Config · Signatures · Admins)]
+        MT[(Meetings · Schedule · Config · Signatures · Admins · Activity Log · Subscriptions · …)]
     end
-    G[Gmail] ; D[Drive photos] ; SL[Slides posters]
+    G[Gmail] ; D[Drive photos and attachments] ; SL[Slides posters]
 
     P <--> S
     S <-->|google.script.run| C
@@ -65,93 +69,90 @@ flowchart LR
     C <--> SL
 ```
 
+A daily time-driven job (`dailyTasks_`) runs the automation: a sheet-schema check, subscription
+warnings, apology clean-up, the 3-strike sweep, rewards, birthdays, the year check, and on
+Sundays a clean-up of old communiqué attachments.
+
 **Design principles**
 
 - 🗃️ **Sheets as the database** — transparent, auditable, editable by non-engineers
-- 🧩 **Strict backend/frontend contract** — the design system owns markup + CSS; the backend owns data + logic; drop-in blocks are labelled `LOGIC` (verbatim) vs `RENDER` (restyle freely)
-- 🛡️ **Idempotent automation** — the 3-strike offense detector, birthday sends, and probation evaluation can re-run safely without double-writing
+- ⚙️ **Settings at the top** — everything an installation changes lives in the config block at the top of `Code.gs`, above the `END OF CONFIG` marker; code below it can be replaced wholesale
+- 🛡️ **Idempotent automation** — the 3-strike detector, rewards, birthday sends and probation evaluation can re-run safely without double-writing
 - ✉️ **One letterhead, many emails** — every email flows through a single master layout with token-based templates
+- 🎨 **Colour only through tokens** — every colour is a design token with a light and a dark value ([`docs/THEMING.md`](docs/THEMING.md)); each front-end change gets a dark-mode review before it's deployed
 
 ## 🎭 Role model
 
 | Role | Scope | Powers |
 | --- | --- | --- |
 | **Admin** | All sections | Everything |
+| **Super Admin** | All sections | View and export everything; changes nothing |
 | **Section Admin** | One section (e.g. Choir) | Full management, scoped |
 | **Elevated Member** | One rep-group (e.g. Tenors, Strings) | Record attendance + dashboards for their people |
-| **Member** | Own data | Attendance, apologies, requests, profile |
+| **Member** | Own data | Attendance, apologies, requests, profile, subscription |
+| **Treasurer** *(a post, on top of any role)* | Subscriptions | Confirms payments, approves commitments, sends reminders, pauses unpaid members |
 
-Rep-groups map 1:1 to choir parts in Choir, and to **instrument families**
-(Brass · Strings · Winds · Voice · Percussion · Woodwind) in Band & Orchestra —
-configured in the Config sheet.
+Rep-groups map 1:1 to choir parts in Choir, and to **instrument families** in Band & Orchestra —
+configured in the Config sheet. The Treasurer is appointed in the app by a full admin.
 
 ## 🚀 Setup
 
 1. **Create the spreadsheet** with the core sheets (`Members`, `Admins`, `Schedule`, `Config`, `Signatures`) — the rest auto-create.
-2. **Apps Script project** → paste `src/` files, set `SPREADSHEET_ID` (line 6 of `Code.gs`).
-3. **Enable the Google Slides API** advanced service (poster export).
-4. **Deploy** → Web app → execute as *Me*, access *Anyone within organization*.
-5. Set `APP_URL` to the **Workspace** deployment URL (`/a/macros/<domain>/...`).
-6. Run `setupBirthdayTrigger()` once (daily 6 AM: birthdays + offense sweep).
-7. Optional: convert `assets/Birthday_Poster_Template_SQUARE.pptx` → Google Slides, set each photo placeholder's alt-text to `PHOTO`, and paste the file ID into `BIRTHDAY_POSTER_TEMPLATE_ID` (line 10).
-
-Full walkthrough: [`docs/DEPLOYMENT_GUIDE.md`](docs/DEPLOYMENT_GUIDE.md)
+2. **Apps Script project** → add this repo's files (`Code.js` becomes `Code.gs`; the `.html` files keep their names), or `clasp push` them. Set `SPREADSHEET_ID` and the other settings in the config block at the top of `Code.gs`.
+3. The **Google Slides API** advanced service (poster export) is declared in `appsscript.json`.
+4. **Deploy** → Web app → execute as *Me*, access *within the organization's domain*.
+5. Set `APP_URL` (config block) to the **Workspace** deployment URL (`/a/macros/<domain>/...`).
+6. From the editor, run `setupBirthdayTrigger()` once: it creates the daily `dailyTasks_` job (6 AM hour).
+7. From the editor, run `validateSheetSchemas()` to check every sheet's columns, and `setupMembershipStatusValidation()` after editing the Config sheet's member statuses.
+8. Optional: a Google Slides poster template with each photo placeholder's alt-text set to `PHOTO`; put its file ID in `BIRTHDAY_POSTER_TEMPLATE_ID`.
 
 ## 📁 Repository structure
 
 ```text
-chorale-attendance/
-├── src/                      # ← clasp rootDir: everything Apps Script deploys
-│   ├── appsscript.json       # manifest (advanced services, scopes)
-│   ├── Code.gs               # backend — data, auth, scoring, automation
-│   ├── Page.html             # app shell — structure + CSS (design-owned)
-│   ├── Scripts.html          # client logic (design-owned canonical)
-│   ├── EmailLayout.html      # master email letterhead
-│   └── emails/               # token-based email templates
-│       ├── welcome-invite.html
-│       ├── onboarding-complete.html
-│       ├── probation-{pass,conditional,failed}.html
-│       ├── rehearsal-reminder.html
-│       ├── longterm-apology.html
-│       └── birthday-card.html
-├── assets/
-│   └── Birthday_Poster_Template_SQUARE.pptx
-├── design/                   # design-system canvas (not deployed)
-│   ├── Chorale Design.html
-│   └── Port Preview.html
+chorale-attendance-system/
+├── appsscript.json           # manifest (advanced services, web-app access)
+├── Code.js                   # backend — data, auth, scoring, automation (Code.gs in Apps Script)
+├── Page.html                 # app shell — structure, CSS, colour tokens
+├── Scripts.html              # client logic and rendering
+├── EmailLayout.html          # master email letterhead
+├── EmailSignature.html, SignatureFooter.html
+├── *.html                    # token-based email templates (welcome-invite, onboarding-complete,
+│                             #   probation-{pass,conditional,failed}, rehearsal-reminder,
+│                             #   longterm-apology, birthday-card)
+├── tools/theme/              # colour lint, screen renders, contrast audit (node)
 ├── docs/
-│   ├── DEPLOYMENT_GUIDE.md
-│   └── ARCHITECTURE.md
-└── README.md
+│   ├── THEMING.md            # colour tokens, light / dark rules, sync log
+│   └── handoff/              # notes that travel with each front-end drop
+└── .claude/skills/           # the dark-mode sync routine
 ```
-
-> **Note:** Apps Script needs flat-ish file names — [`clasp`](https://github.com/google/clasp)
-> with `"rootDir": "src"` handles the sync. Email template files live at the project
-> root in Apps Script (e.g. `birthday-card`), mirrored under `src/emails/` in the repo.
 
 ## 🔧 Development workflow
 
 ```bash
 npm i -g @google/clasp
 clasp login
-clasp clone <scriptId> --rootDir src   # first time
-clasp pull                              # sheet → repo
-clasp push                              # repo → sheet
-clasp deploy                            # new version
+npm run pull      # Apps Script → repo   (clasp pull)
+npm run push      # repo → Apps Script   (clasp push)
+npm run deploy    # new version          (clasp deploy)
 ```
 
-Branch per feature → PR → `clasp push` from `main` only. The Sheets data never
-lives in the repo — the code is stateless against whatever spreadsheet
-`SPREADSHEET_ID` points at, so a **staging copy of the sheet + a second script
-project** gives you a full staging environment for free.
+Branch per feature → PR → push to Apps Script from `main` only. Front-end changes
+(`Page.html`, `Scripts.html`) get a dark-mode sync review (`docs/THEMING.md`, the
+`dark-mode-sync` skill) before they're deployed; `node tools/theme/lint.cjs` and
+`node tools/theme/render.cjs` are the checks it uses. The Sheets data never lives in the
+repo — the code is stateless against whatever spreadsheet `SPREADSHEET_ID` points at, so a
+**staging copy of the sheet + a second script project** gives you a full staging environment.
 
-## 🗺️ Roadmap
+## 🗺️ Phases
 
-- [x] Phase 1–3 — recording, scoring, probation, emails, birthdays, communiqué
-- [x] Phase 4 A–C — Sessions hub, Group Dashboard v2, offense automation, probation bars
-- [x] Phase 4 D — role-based access (Section Admins & rep-group Elevated Members)
-- [ ] Super-Admin oversight dashboard (view + export only)
-- [ ] Phase 5 — activity log, apology lifecycle cleanup, request-storage unification
-- [ ] Data-model hardening — email/ID as identity key (replacing name-keyed records)
+What each phase of the build covers. This describes scope, not progress: open tasks and test
+status are tracked outside the repo. Update this section when a phase or a major feature is added.
+
+- **Phases 1–3 — Foundations:** attendance recording, points and scoring, probation, the email letterhead, birthdays, communiqué
+- **Phase 4 — Insight & access:** the Sessions hub, the Group Dashboard, offense automation, probation bars, and the role model (Section Admins, Elevated Members, the Super Admin)
+- **Phase 5 — Hardening:** the activity log, the apology lifecycle (backfill and auto-close), rewards, keeping requests apart from apologies, reading sheets by column name, and identifying members by email / ID rather than by name
+- **Phase 6 — Year rollover & handover:** starting a new chorale year from the app with past years kept viewable, and moving the remaining editor- and sheet-only jobs into the app so a new committee can run the system
+- **Phase 7 — Membership upkeep:** the Treasurer role and subscriptions, and keeping members' course and year of study current (reminders and the yearly transition)
+- **Alongside — Dark mode:** colour tokens, per-user Light / Dark / System, and a sync review for every front-end change
 
 ---
