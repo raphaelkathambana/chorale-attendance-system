@@ -205,6 +205,21 @@ const SCREENS = {
     // Paused for an unpaid subscription: the sign-in screen, and its pay dialog.
     { id: "paused-screen", state: { removed: "unpaid", mySubs: "paused" }, go: "void 0" },
     { id: "paused-screen-pay", state: { removed: "unpaid", mySubs: "paused" }, go: "openSubPayDialog()" },
+    // Course / year check (27 Dec, Phase 7): the line alone and under the subscription line, the panel
+    // (unchanged and changed), Save in flight, saved, refused, and the line on the hiatus and paused screens.
+    { id: "myatt-course-line", state: { course: "due" }, go: "switchTab('myatt')" },
+    { id: "myatt-course-and-subs", state: { course: "due", mySubs: "due" }, go: "switchTab('myatt')" },
+    { id: "course-panel", state: { course: "due" }, go: ["switchTab('myatt')", "openCourseUpdate()"] },
+    { id: "course-panel-changed", state: { course: "due" }, go: ["switchTab('myatt')", "openCourseUpdate()",
+      "document.getElementById('cuYear').value = '3rd'; cuSync()"] },
+    { id: "course-saving", state: { course: "due", courseSave: "hold" }, waiting: true, go: ["switchTab('myatt')", "openCourseUpdate()",
+      "saveCourseUpdate(document.getElementById('cuSave'))"] },
+    { id: "course-saved", state: { course: "due" }, go: ["switchTab('myatt')", "openCourseUpdate()",
+      "document.getElementById('cuYear').value = '3rd'; cuSync(); saveCourseUpdate(document.getElementById('cuSave'))"] },
+    { id: "course-refused", state: { course: "due", courseSave: "already" }, go: ["switchTab('myatt')", "openCourseUpdate()",
+      "saveCourseUpdate(document.getElementById('cuSave'))"] },
+    { id: "hiatus-screen-course", state: { removed: "hiatus", course: "due" }, go: "void 0" },
+    { id: "paused-screen-course", state: { removed: "unpaid", mySubs: "paused", course: "due" }, go: "void 0" },
   ]),
   "member-failed": [ // a member whose probation failed: the crimson restart card
     { id: "myatt", go: "switchTab('myatt')" },

@@ -1716,6 +1716,8 @@ body.view-only [onclick*="epTidy"],
 body.view-only [onclick*="epMsRun"],
 body.view-only [onclick*="openMembershipDialog"],
 body.view-only [onclick*="withdrawMyMembershipRequest"],
+body.view-only [onclick*="openCourseUpdate"],
+body.view-only [onclick*="saveCourseUpdate"],
 body.view-only [onclick*="applyProbationCorrection"],
 body.view-only .pof-notify,
 body.view-only [onclick*="epSetHiatus"],
@@ -2090,6 +2092,8 @@ body.year-archived [onclick*="epTidy"],
 body.year-archived [onclick*="epMsRun"],
 body.year-archived [onclick*="openMembershipDialog"],
 body.year-archived [onclick*="withdrawMyMembershipRequest"],
+body.year-archived [onclick*="openCourseUpdate"],
+body.year-archived [onclick*="saveCourseUpdate"],
 body.year-archived [onclick*="applyProbationCorrection"],
 body.year-archived .pof-notify,
 body.year-archived [onclick*="epSetHiatus"],
@@ -2532,6 +2536,16 @@ body.year-archived #dashRangeSeg [data-range="month"] { display: none !important
   .ux-busyline, .ux-done, .ux-fadein, .ux-sync { animation: none; }
   .ux-leaving { transition: none; }
 }
+
+/* ─── COURSE / YEAR CHECK (Scripts §16) ─── reuses .subs-nudge; on the rejoin screen it
+   sits left-aligned like the cards below it. */
+.cu-nudge { margin-top: 12px; }
+#mySubsNudge:empty + #myCourseNudge .cu-nudge { margin-top: 16px; }
+/* Either line, then the term cards: keep a gap (the cards have no top margin of their own). */
+#mySubsNudge:not(:empty) ~ .myatt-top-grid,
+#myCourseNudge:not(:empty) ~ .myatt-top-grid { margin-top: 16px; }
+.rejoin-screen #rejoinCourseNudge { text-align: left; margin: 18px 0 6px; }
+.rejoin-screen #rejoinCourseNudge:empty { display: none; }
 </style>
 </head>
 <body>
@@ -2585,6 +2599,8 @@ body.year-archived #dashRangeSeg [data-range="month"] { display: none !important
     <span class="gold-rule" style="margin: 16px auto;"></span>
     <h1 id="rejoinHeading">Welcome back.</h1>
     <p class="desc" id="rejoinDesc"></p>
+    <!-- Course / year check (Scripts §16): members on a break or paused get it here. -->
+    <div id="rejoinCourseNudge"></div>
 
     <div class="rejoin-kept">
       <div class="row"><span class="ic">✓</span><span class="tx">Your full <b>attendance history</b> is safe on file — nothing was deleted.</span></div>

@@ -2728,6 +2728,8 @@ function renderMyAttendance(data) {
   h +=   '</div>';
   // Subscription line (§14b) — painted by paintMySubsNudge() once getMySubscription returns.
   h += '<div id="mySubsNudge"></div>';
+  // Course / year check (§16) — painted by paintMyCourseNudge() once getMyCourseUpdate returns.
+  h += '<div id="myCourseNudge"></div>';
 
   // Probation outcome banner — passed
   if (data.probationPassed && !data.probationAcknowledged) {
@@ -2867,6 +2869,7 @@ function renderMyAttendance(data) {
   c.innerHTML = h;
   paintMyAttNextSession();
   paintMySubsNudge();
+  paintMyCourseNudge();
 }
 
 // Short date — "Tue · 26 May" (no year)
@@ -4205,10 +4208,12 @@ function showRejoinScreen(r) {
     var mount = document.getElementById("pausedSubsCard");
     if (mount) mount.innerHTML = mySubsSkeletonHtml();
     loadMySubscription(null, false);
+    loadMyCourseUpdate("rejoinCourseNudge");
     return;
   }
   if (sub === "hiatus") {
     setRejoinMode("hiatus");
+    loadMyCourseUpdate("rejoinCourseNudge");
     // The address comes from the server (ADMIN_CONTACT_EMAIL). Primary button opens
     // Gmail's web composer — everyone here signs in with a Google account — with a
     // mailto fallback for anyone whose default mail app isn't Gmail.
@@ -6351,6 +6356,7 @@ function loadMyAttendance() {
   // the same eligibility answer the apology page uses.
   loadEmergencyApologyOption();
   loadMyApologies();
+  loadMyCourseUpdate("myCourseNudge");
 }
 
 function loadApologyTab() {
@@ -11378,5 +11384,108 @@ function xpBusy(fn, fmt) {
   if (!done) return null;
   btns.forEach(function (b) { b.classList.add("is-busy"); });
   return function () { btns.forEach(function (b) { b.classList.remove("is-busy"); }); done(); };
+}
+
+// ─── 16. Course / year check (Phase 7) ────────────────────────────────────
+// A round starts on the first Monday of January, April, July and November (config block).
+// Until the member checks their details, a line sits under the subscription line on My
+// attendance (and on the hiatus and paused screens). Its panel saves straight to Member
+// Details, once a round, with no approval; later changes go through the profile's Course
+// details request. Busy → outcome in the panel → on Done the line folds away (§15a).
+var myCourse = null, myCourseMount = "myCourseNudge";
+function loadMyCourseUpdate(mountId) {
+  if (mountId) myCourseMount = mountId;
+  if (isLocked()) { myCourse = null; paintMyCourseNudge(); return; }
+  google.script.run.withSuccessHandler(function (d) { myCourse = d && d.round ? d : null; paintMyCourseNudge(); })
+    .withFailureHandler(function () { myCourse = null; paintMyCourseNudge(); })
+    .getMyCourseUpdate();
+}
+function courseNow(c) {
+  c = c || {};
+  return [c.courseFaculty, c.courseName, c.yearOfStudy ? c.yearOfStudy + " year" : ""].filter(Boolean).join(" \u00b7 ");
+}
+function paintMyCourseNudge() {
+  var el = document.getElementById(myCourseMount); if (!el) return;
+  var d = myCourse;
+  if (!d || isLocked()) { el.innerHTML = ""; return; }
+  var now = courseNow(d.current);
+  el.innerHTML = '<div class="subs-nudge cu-nudge" id="cuNudge"><div class="t">Is your course and year still right?'
+    + '<span>' + (now ? "We have " + esc(now) + "." : "We don\u2019t have your course on file yet.") + ' Check it for ' + esc(d.label) + '.</span></div>'
+    + '<button type="button" class="btn btn-secondary" onclick="openCourseUpdate()">Check</button></div>';
+}
+function openCourseUpdate() {
+  var d = myCourse; if (!d || roBlock()) return;
+  var c = d.current || {}, facs = (d.faculties || []).slice();
+  if (c.courseFaculty && facs.indexOf(c.courseFaculty) === -1) facs.push(c.courseFaculty);
+  subsOpenDialog("cuDlg",
+      '<h3 id="cuDlgTitle">Your course and year.</h3>'
+    + '<p>It\u2019s the ' + esc(d.label) + ' course check. Make sure these are right, then save. It saves straight away, with no approval.</p>'
+    + '<div class="form-group"><label class="form-label" for="cuFaculty">Faculty</label>'
+    +   '<select id="cuFaculty" onchange="cuSync()">' + obSelectOpts(facs, c.courseFaculty || "", "Select faculty\u2026") + '</select></div>'
+    + '<div class="form-group"><label class="form-label" for="cuCourse">Course</label>'
+    +   '<input type="text" id="cuCourse" maxlength="120" value="' + esc(c.courseName || "") + '" oninput="cuSync()" placeholder="e.g. BSc Computer Science"></div>'
+    + '<div class="form-group"><label class="form-label" for="cuYear">Year of study</label>'
+    +   '<select id="cuYear" onchange="cuSync()">' + obSelectOpts(d.years || [], c.yearOfStudy || "", "Select year\u2026") + '</select></div>'
+    + '<div class="subs-err" id="cuErr" role="alert"></div>'
+    + '<div class="dialog-actions"><button type="button" class="btn btn-secondary" onclick="subsCloseDialog(\'cuDlg\')">Not now</button>'
+    +   '<button type="button" class="btn btn-primary" id="cuSave" onclick="saveCourseUpdate(this)">Yes, this is right</button></div>');
+  cuSync();
+}
+function cuVals() {
+  function v(id) { var e = document.getElementById(id); return e ? String(e.value || "") : ""; }
+  return { courseFaculty: v("cuFaculty"), courseName: v("cuCourse").replace(/\s+/g, " ").trim(), yearOfStudy: v("cuYear") };
+}
+// The button says what pressing it does: confirm unchanged details, or save the changes.
+function cuSync() {
+  var d = myCourse, b = document.getElementById("cuSave"); if (!d || !b) return;
+  var v = cuVals(), c = d.current || {};
+  var changed = v.courseFaculty !== (c.courseFaculty || "") || v.courseName !== (c.courseName || "") || v.yearOfStudy !== (c.yearOfStudy || "");
+  b.textContent = changed ? "Save changes" : "Yes, this is right";
+  b.disabled = !(v.courseFaculty && v.courseName && v.yearOfStudy);
+  var e = document.getElementById("cuErr"); if (e) e.textContent = "";
+}
+function cuLock(on) {
+  subsDialogBusy("cuDlg", on);
+  [].forEach.call(document.querySelectorAll("#cuDlg select"), function (x) { x.disabled = !!on; });
+}
+function saveCourseUpdate(btn) {
+  if (roBlock()) return;
+  var v = cuVals();
+  if (!v.courseFaculty || !v.courseName || !v.yearOfStudy) return;
+  var done = beginAction("cuSave", [btn], "Saving\u2026"); if (!done) return;
+  cuLock(true);
+  google.script.run.withSuccessHandler(function (r) {
+    done(); cuLock(false);
+    r = r || {};
+    myCourse = null;
+    subsDialogDone("cuDlg", r.changed ? "Saved." : "Thanks \u2014 that\u2019s confirmed.",
+      (r.changed ? "Your details are now <b>" + esc(courseNow(r.current)) + "</b>."
+                 : "Your details stay as they are: <b>" + esc(courseNow(r.current)) + "</b>.")
+      + " To change them again later, use your profile.");
+    cuFoldOnClose();
+  }).withFailureHandler(function (e) {
+    done(); cuLock(false);
+    var el = document.getElementById("cuErr");
+    if (el) el.textContent = serverError(e);
+    // Saved already (another tab, or a repeat of this save) or no round open: the line goes once the panel closes.
+    if (isDuplicateNotice(e) || /already checked|isn\u2019t part of|no course check/i.test(String((e && e.message) || e || ""))) {
+      myCourse = null; cuFoldOnClose();
+      var b = document.getElementById("cuSave"); if (b) b.disabled = true;
+    }
+  }).saveMyCourseUpdate(v);
+}
+// However the panel is closed (Done, Not now, Escape, a click outside), the line then folds away.
+function cuFoldOnClose() {
+  var o = document.getElementById("cuDlg"); if (!o) { cuFoldNudge(); return; }
+  if (o._cuFold) return; o._cuFold = true;
+  new MutationObserver(function (m, obs) {
+    if (document.getElementById("cuDlg")) return;
+    obs.disconnect(); cuFoldNudge();
+  }).observe(o.parentNode, { childList: true });
+}
+function cuFoldNudge() {
+  var el = document.getElementById("cuNudge");
+  if (!el) { paintMyCourseNudge(); return; }
+  uxFold(el, function () { paintMyCourseNudge(); }, 0);
 }
 </script>

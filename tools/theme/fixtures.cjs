@@ -350,6 +350,7 @@ const REDACTED_FOR_SECTION_ADMINS = ["passportNumber", "nationalIdNumber", "nokN
 // state.subsPast: "tracked" (a past year that has subscriptions; by default past years report tracked: false)
 // state.subsCarry: true (the new-year preview lists the balances it will carry)
 // state.removed: "unpaid" (signed in while paused for an unpaid subscription: the paused sign-in screen)
+//   | "hiatus" (signed in while on an approved break: the hiatus sign-in screen, 27 Dec)
 // state.payRead: "slow" (the "I've paid" check stays in flight) | "old" (a message dated before the year began)
 // state.memberEdit: "unpaid" (Edit Profile for a member paused by the Treasurer)
 // state.adminPaused: true (a full admin whose own membership is paused: the notice on every tab)
@@ -506,6 +507,25 @@ function subsFixtures(state) {
   };
 }
 
+// ─── Course / year check (Scripts §16, Phase 7, 27 Dec 2026) ─────────────────
+// Off by default so every other screen stays as it was (getMyCourseUpdate returns null: no line).
+// state.course: "due" (a round is open and the member hasn't checked yet)
+// state.courseSave: "hold" (Save stays in flight) | "already" (checked meanwhile in another tab)
+const COURSE_UPDATE = { round: "2027-01", label: "January 2027", startsOn: "2027-01-04",
+  current: { courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "2nd" },
+  faculties: ["SBS", "SCES", "SHSS"], years: ["1st", "2nd", "3rd", "4th", "5th", "6th"] };
+function courseFixtures(state) {
+  return {
+    getMyCourseUpdate: () => (state.course === "due" ? COURSE_UPDATE : null),
+    saveMyCourseUpdate: v => {
+      if (state.courseSave === "hold") return HOLD;
+      if (state.courseSave === "already") throw new Error("You\u2019ve already checked your details this time. To change them again, use your profile.");
+      const c = COURSE_UPDATE.current, changed = v.courseFaculty !== c.courseFaculty || v.courseName !== c.courseName || v.yearOfStudy !== c.yearOfStudy;
+      return { success: true, changed, round: COURSE_UPDATE.round, current: { courseFaculty: v.courseFaculty, courseName: v.courseName, yearOfStudy: v.yearOfStudy } };
+    },
+  };
+}
+
 // scenario: "admin" | "member" | "member-failed" | "superadmin".
 // state (set per screen by render.cjs, read lazily): { role: "sectionAdmin", year: "before"|"available"|"pending",
 //   myApology: <MY_APOLOGY key>, emergency: "prominent"|"hidden", birthdays: "banner",
@@ -517,6 +537,9 @@ function fixtures(scenario, state) {
   const superAdmin = scenario === "superadmin";
   const roleFor = () => {
     if (state.removed === "unpaid") return { role: "removed", subrole: "unpaid", detailStatus: "Unpaid Subscription", email: SELF.email, name: SELF.name, groups: SELF.groups,
+      section: "", repGroup: "", allowedSections: [], isAdminLike: false, readOnly: false, isMember: true, canViewPastYears: false, canStartNewYear: false,
+      adminContact: "admin@example.org", rejoinPending: false };
+    if (state.removed === "hiatus") return { role: "removed", subrole: "hiatus", detailStatus: "On Hiatus", email: SELF.email, name: SELF.name, groups: SELF.groups,
       section: "", repGroup: "", allowedSections: [], isAdminLike: false, readOnly: false, isMember: true, canViewPastYears: false, canStartNewYear: false,
       adminContact: "admin@example.org", rejoinPending: false };
     if (isMember) return { role: "member", email: SELF.email, name: SELF.name, groups: SELF.groups, section: "", repGroup: "", allowedSections: [],
@@ -639,6 +662,7 @@ function fixtures(scenario, state) {
     getThemePreference: () => "system",
   };
   Object.assign(fx, subsFixtures(state));
+  Object.assign(fx, courseFixtures(state));
   // Archived-year reads go through callForYear(label, fn, args) and return fn's own shape.
   fx.callForYear = (label, fn, args) => fn === "getSubscriptionsOverview" ? subsOverview(state, label)
     : (fx[fn] ? fx[fn].apply(null, args || []) : (/^(get|list|count)/.test(fn) ? [] : { success: true }));

@@ -31,6 +31,7 @@ with zero hosting costs and enterprise-grade features.
 | 🎓 | **Probation pipeline** | Evaluation window with per-session progress bars, automatic pass / conditional / fail outcomes with templated emails, correction flags when attendance is fixed after the result |
 | 📝 | **Apologies & requests** | Per-session apologies with a deadline, emergency apologies, long-term (date-range) apologies; name-change, section-transfer, course-details, rejoin and hiatus / leave requests with admin approval |
 | 🪪 | **Membership** | Self-service onboarding, member profiles, hiatus and removal states, reinstatement and rejoining, a tidy-up panel for records edited by hand in the sheets |
+| 🎓 | **Course & year check** | Each set month, members are emailed to check their course and year of study; a line on My attendance opens a panel that saves straight to their record, once a round; later changes go through the profile with admin approval |
 | 💳 | **Subscriptions** | A Treasurer role: yearly fee, members submit their M-Pesa confirmation, statuses (Due · Paid · Part paid · Committed · Unpaid), reminders, pausing unpaid members, balances carried into the next year |
 | 🎂 | **Birthdays** | Auto-detected from member records, in-app banner, email cards in rotating colourways, posters from a Google Slides template, coordinator digests |
 | 📣 | **Communiqué** | Letterhead-branded email to all / sections / individuals: name tokens, rich text, signatures, attachments, drafts, reusable templates, scheduled sending |
@@ -70,8 +71,8 @@ flowchart LR
 ```
 
 A daily time-driven job (`dailyTasks_`) runs the automation: a sheet-schema check, subscription
-warnings, apology clean-up, the 3-strike sweep, rewards, birthdays, the year check, and on
-Sundays a clean-up of old communiqué attachments.
+warnings, the course & year check emails, apology clean-up, the 3-strike sweep, rewards, birthdays,
+the year check, and on Sundays a clean-up of old communiqué attachments.
 
 **Design principles**
 
@@ -104,7 +105,8 @@ configured in the Config sheet. The Treasurer is appointed in the app by a full 
 5. Set `APP_URL` (config block) to the **Workspace** deployment URL (`/a/macros/<domain>/...`).
 6. From the editor, run `setupBirthdayTrigger()` once: it creates the daily `dailyTasks_` job (6 AM hour).
 7. From the editor, run `validateSheetSchemas()` to check every sheet's columns, and `setupMembershipStatusValidation()` after editing the Config sheet's member statuses.
-8. Optional: a Google Slides poster template with each photo placeholder's alt-text set to `PHOTO`; put its file ID in `BIRTHDAY_POSTER_TEMPLATE_ID`.
+8. Optional: from the editor, run `previewCourseCheck()` to see who the next course & year check covers and when it starts (`COURSE_UPDATE_*` in the config block set the months, the weekday and the statuses it skips).
+9. Optional: a Google Slides poster template with each photo placeholder's alt-text set to `PHOTO`; put its file ID in `BIRTHDAY_POSTER_TEMPLATE_ID`.
 
 ## 📁 Repository structure
 
