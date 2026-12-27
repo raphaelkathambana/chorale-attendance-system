@@ -32,3 +32,10 @@
 /* accept: THEMING.md §3b D14 · birthday accent buttons (.bbtn--accent) on hover darken (brightness 1.06 → 0.94)
    match: \.bbtn--accent:hover\s*\{[^}]*filter:\s*brightness\(0\.94\) */
 .bbtn--accent:hover { filter: brightness(0.94) !important; }
+
+/* accept: THEMING.md §3b Dec 1 light contrast · light --ink-400 / --gold-700 / --present one shade darker, Late badge on --late-exc-ink, selected year hint --gold-300, letterhead header greys --ink-300
+   match: --ink-400:\s*#70695F */
+:root, .theme-light, #communiquePreview .cp-sheet { --ink-400: #70695F !important; --gold-700: #816026 !important; --present: #426F50 !important; }
+.status-badge.Late { color: #816026 !important; }
+.nav-item[data-tab="year"].is-due.active .hint { color: var(--gold-300) !important; }
+.cp-sheet [style*="background:var(--ink);"] [style*="color:var(--ink-400)"] { color: var(--ink-300) !important; }
