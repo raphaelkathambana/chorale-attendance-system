@@ -188,6 +188,7 @@ Rule: **fg tokens are for text and strokes; `*-fill` tokens are for backgrounds 
 | `--switch-on` | `#2A7D52` | `.bswitch[aria-checked="true"]` |
 | `--warning-fill` | `#8E6A2A` | `.toast.warning` (white text on it, 4.9:1). The same value in both themes, like the other fills. |
 | `--present-line` | `#C7DBC4` | Green border on a `--present-bg` panel (`.ny-done`). Dark value `#2F4F36`. |
+| `--late-exc-ink` | (new, 1 Dec) light `#816026`, dark `#C9A658` | Late badge text (`.status-badge.Late`). `--late-exc` is a fill colour (bars, dots) and too light for text (2.77:1); dark keeps dark `--late-exc`'s value, so dark is unchanged. |
 | `--success` | `#2A7D52` | Birthday "sent" text and chip (`.bperson__sent`, `.bperson__auto`). Dark value `#4FAE7C` (6.5:1 on `--surface`). |
 | `--focus-ring` | `rgba(176,133,56,0.10–0.25)` | `.needs-attention`, `:focus` box-shadows in communiqué. Existing call sites use `rgba(var(--gold-rgb), a)` (§2c) to keep their alphas. |
 | `--chart-grid`, `--chart-label`, `--chart-line`, `--chart-dot-ring`, `--chart-value` | `#E8DEC6`, `#8C8478`, `#B08538`, `#FBF7EE`, `#14110F` | Trend SVG in `Scripts.html` (the trend renderer, ~L4662–4683) and the static one in `Page.html` ~L2036–2048. Gradient `stop-color` must also move to `style="stop-color:var(--chart-line)"`. `.trend-card` sits on `--paper`, so `--chart-dot-ring` must always equal `--paper`. |
@@ -287,6 +288,7 @@ added before the change lands (D12): it only applies once the files being checke
 | **D12** (landed in `33bf48d`): D8 extended to the two emergency badges built in JS, the Requests queue pill (`pillBg`/`pillFg`, `Scripts.html` ~L1085) and the apology detail badge (`badgeBg`/`badgeFg`, ~L1196) → `--crimson-fill` + `--on-accent` | The user, 29 Oct, for Design | their text `#FBF7EE` → `#fff`; nothing else (`--crimson-fill` equals `--crimson` in light). Two entries, one per badge, so each retires on its own |
 | **D13** (landed in `33bf48d`): the birthday accent buttons (`.bbtn--accent`: "Send card", "Copy") → fill `color-mix(in srgb, var(--accent) 85%, #000)`, border mix 76% → 72% | Design, 29 Oct (`DESIGN-reply-D12-D13.md`), on the §7 step 4 finding | fill and border darken on all seven accents; text, stripe, washes and email unchanged. White text goes from 3.39–7.00:1 to 4.52–8.67:1, the same in both themes |
 | **D14** (landed in `4b7f9a4`): `.bbtn--accent:hover` darkens, `filter: brightness(1.06)` → `brightness(0.94)` | The user, 4 Nov, for Design's 3 Nov drop (`DESIGN-reply-Nov03.md`) | the birthday "Send card" and "Copy" buttons on hover only; nothing changes at rest. Checked with a hover screen (`birthdays-hover`) |
+| **Dec 1 light contrast** (`5047529`, on PR #6): light `--ink-400` `#8C8478` → `#70695F`, `--gold-700` `#8E6A2A` → `#816026`, `--present` `#4A7C59` → `#426F50`; the Late badge text on the new `--late-exc-ink`; the selected year item's hint on `--gold-300`; the letterhead headers' "MMXXVI" and subject placeholder on `--ink-300` | The front-end owner, with Raph's choice from before/after renders, 1 Dec (`FRONTEND-handover-Dec01.md`), answering `LIGHT-contrast-Nov30.md` | grey hints and green / gold status text one shade darker (4.61–5.42:1, was 3.14–4.20); nothing else. Proven: with the entry, light is identical to `30d97c0` on every render. In dark only the year hint changes (it failed in both themes); the light islands take the new light values in both themes |
 
 **Retired tokens.** `--on-inverse`, `--on-inverse-muted`, `--on-inverse-line`,
 `--on-inverse-accent` and `--inverse-raised` were removed from both token blocks in the `e9fd14c`
@@ -330,7 +332,7 @@ Light values are today's `:root`. Dark values:
 
 ```
 :root[data-theme="dark"]{color-scheme:dark;
---ink:#EDE8DD;--ink-700:#D6CFC1;--ink-600:#B5AC9D;--ink-500:#989083;--ink-400:#6B6058;--ink-300:#504840;--ink-200:#3A342E;
+--ink:#EDE8DD;--ink-700:#D6CFC1;--ink-600:#B5AC9D;--ink-500:#989083;--ink-400:#8F867A;--ink-300:#504840;--ink-200:#3A342E;
 --paper:#141210;--paper-100:#211D19;--paper-200:#2E2924;--paper-300:#403A33;
 --surface:#1A1714;--surface-sunk:#100E0C;--card:var(--surface);
 --gold:#C9A658;--gold-700:#D9BC72;--gold-500:#B39350;--gold-300:#5E4E25;--gold-100:#2A2316;
@@ -371,6 +373,10 @@ Dark: `--crimson-rgb:224,77,86; --paper-rgb:20,18,16; --success:#4FAE7C`.
 Changed in the `c354932` sync (contrast audit, §7a): dark `--ink-500` `#8C8478` → `#989083` and dark
 `--crimson` `#E04D56` → `#E45860`, so secondary text on the tinted dark surfaces and crimson link text
 clear 4.5:1. `--crimson-rgb` stays `224,77,86`, so the crimson washes are unchanged. Light is unchanged.
+Changed on 1 Dec (`5047529`, the front-end owner's light-contrast patch): light `--ink-400` `#70695F`, `--gold-700` `#816026`,
+`--present` `#426F50`, and the role token `--late-exc-ink` (light `#816026`, dark `#C9A658`). Then, in the same sync, dark `--ink-400`
+`#6B6058` → `#8F867A`, because the grey hints that now pass in light failed only in dark (2.74–3.06:1). It sits a shade under
+`--ink-500`, as light's does (`--ink-500`/`--ink-400` contrast 1.14 in dark, 1.13 in light).
 
 The light block is shared by `.theme-light`, `#communiquePreview .cp-sheet` and the dark-card
 islands (rule 4), so all of them get every light value plus `color-scheme:light` automatically.
@@ -383,8 +389,9 @@ Contrast (measured, WCAG 2.x):
 | `--ink-500` on `--paper` | 5.71 | 5.92 (was 5.06 with `#8C8478`) |
 | `--ink-500` on `--paper-100` / `--paper-200` / `--present-bg` / `--gold-100` / `--crimson-100` | 5.19 / 4.56 / 5.02 / 5.05 / 4.87 | 5.30 / 4.56 / 4.81 / 4.93 / 5.31 (were 4.53 / 3.90 / 4.11 / 4.21 / 4.54) |
 | `--crimson` text on `--paper` / `--paper-100` / `--crimson-100` | 6.08 / 5.53 / 5.19 | 5.22 / 4.67 / 4.68 (were 4.77 / 4.28 / 4.28 with `#E04D56`) |
-| `--ink-400` on `--paper` (muted / disabled only) | 3.45 | 3.06 |
-| `--ink-400` on `--paper-100` | 3.14 | 2.74 ⚠ (muted only, never body text) |
+| `--ink-400` on `--paper` / `--surface` (hints) | 5.07 / 5.42 (were 3.45 / 3.69 with `#8C8478`) | 5.21 / 4.98 (were 3.06 / 2.92 with `#6B6058`) |
+| `--ink-400` on `--paper-100` | 4.61 (was 3.14) | 4.67 (was 2.74) |
+| `--present` on `--present-bg`; `--gold-700` on `--gold-100` / `--present-bg` / `--crimson-100`; `--late-exc-ink` on `--late-exc-bg` | 4.77; 4.78 / 4.75 / 4.61; 4.78 (were 4.00; 4.09 / 4.07 / 3.94; 2.77) | unchanged |
 | white on `--gold-fill` | 3.36 | 3.94 (pre-existing: large / bold text only) |
 | white on `--late-unexc-fill` | 3.47 | 4.15 |
 | white on `--present-fill` / `--absent-exc-fill` / `--crimson-fill` | 4.86 / 4.91 / 6.5 | 5.28 / 5.79 / 6.50 |
