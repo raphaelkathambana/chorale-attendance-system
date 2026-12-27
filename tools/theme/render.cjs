@@ -160,6 +160,10 @@ const SCREENS = {
     { id: "requests-approving", state: { reqHold: "approve" }, waiting: true, go: ["switchTab('requests')", "window.prompt = function () { return ''; }; adminApprove(2)"] },
     { id: "requests-hiatus", state: { reqHiatus: true }, go: ["switchTab('requests')", "setRequestTypeFilter('changes')", "selectApology(9)"] },
     { id: "requests-rejoin-unclear", state: { reqHiatus: true }, go: ["switchTab('requests')", "setRequestTypeFilter('changes')", "selectApology(10)"] },
+    // Course check (28 Dec): an alumnus request in Requests, and Edit Profile's two course-check fields.
+    { id: "requests-alumnus", state: { reqAlumnus: true }, go: ["switchTab('requests')", "selectApology(apologyQueue.findIndex(function (a) { return a.type === 'Alumnus Request'; }))"] },
+    { id: "member-edit-moveup", go: ["switchTab('members'); selectMember('Victor Otieno')", "showEditProfile('Victor Otieno')",
+      "var s = document.getElementById('epDetailSection'); if (s && s.style.display === 'none') toggleEditProfileDetails(); var f = document.getElementById('epStartsIn'); if (f) f.scrollIntoView({ block: 'center' })"] },
     { id: "member-detail-removed", state: { roster: "removed" }, go: "switchTab('members'); selectMember('Victor Otieno')" },
     { id: "member-detail-unclear", state: { roster: "unclear" }, go: "switchTab('members'); selectMember('Victor Otieno')" },
     { id: "member-edit-unclear", state: { memberEdit: "unclear" }, go: ["switchTab('members'); selectMember('Victor Otieno')", "showEditProfile('Victor Otieno')",
@@ -218,6 +222,17 @@ const SCREENS = {
       "document.getElementById('cuYear').value = '3rd'; cuSync(); saveCourseUpdate(document.getElementById('cuSave'))"] },
     { id: "course-refused", state: { course: "due", courseSave: "already" }, go: ["switchTab('myatt')", "openCourseUpdate()",
       "saveCourseUpdate(document.getElementById('cuSave'))"] },
+    // Moving up a year (28 Dec): the line and panel after a move-up, the confirmation, and a final-year
+    // member asked whether they've finished (panel, "yes" chosen, sent to an admin).
+    { id: "myatt-course-moved", state: { course: "moved" }, go: "switchTab('myatt')" },
+    { id: "course-panel-moved", state: { course: "moved" }, go: ["switchTab('myatt')", "openCourseUpdate()"] },
+    { id: "course-saved-moved", state: { course: "moved" }, go: ["switchTab('myatt')", "openCourseUpdate()", "saveCourseUpdate(document.getElementById('cuSave'))"] },
+    { id: "myatt-course-finishing", state: { course: "finishing" }, go: "switchTab('myatt')" },
+    { id: "course-panel-finishing", state: { course: "finishing" }, go: ["switchTab('myatt')", "openCourseUpdate()"] },
+    { id: "course-finishing-yes", state: { course: "finishing" }, go: ["switchTab('myatt')", "openCourseUpdate()",
+      "document.querySelector('input[name=\"cuFinished\"][value=\"yes\"]').checked = true; cuSync()"] },
+    { id: "course-sent", state: { course: "finishing" }, go: ["switchTab('myatt')", "openCourseUpdate()",
+      "document.querySelector('input[name=\"cuFinished\"][value=\"yes\"]').checked = true; cuSync(); saveCourseUpdate(document.getElementById('cuSave'))"] },
     { id: "hiatus-screen-course", state: { removed: "hiatus", course: "due" }, go: "void 0" },
     { id: "paused-screen-course", state: { removed: "unpaid", mySubs: "paused", course: "due" }, go: "void 0" },
   ]),

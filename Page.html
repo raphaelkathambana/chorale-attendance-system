@@ -2546,6 +2546,21 @@ body.year-archived #dashRangeSeg [data-range="month"] { display: none !important
 #myCourseNudge:not(:empty) ~ .myatt-top-grid { margin-top: 16px; }
 .rejoin-screen #rejoinCourseNudge { text-align: left; margin: 18px 0 6px; }
 .rejoin-screen #rejoinCourseNudge:empty { display: none; }
+/* The panel (28 Dec): year + month side by side, a hint under them, the final-year tick,
+   and the "have you finished?" choice. Radios get the same treatment as the communiqué's. */
+#cuDlg .cu-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#cuDlg .cu-row .form-group { margin-bottom: 0; }
+#cuDlg .cu-hint { font-size: 12px; color: var(--ink-500); margin: 6px 0 12px; }
+#cuDlg .cu-final .checkbox-label, #cuDlg .cu-finish .checkbox-label { width: 100%; }
+#cuDlg .cu-finish { display: grid; gap: 8px; }
+#cuDlg .cu-finish .checkbox-label input[type="radio"] {
+  appearance: none; -webkit-appearance: none; width: 18px; height: 18px; border-radius: 999px;
+  border: 1.5px solid var(--ink-400); background: var(--surface); cursor: pointer; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center; margin: 0;
+}
+#cuDlg .cu-finish .checkbox-label input[type="radio"]:checked { border-color: var(--ink); }
+#cuDlg .cu-finish .checkbox-label input[type="radio"]:checked::after { content: ""; width: 8px; height: 8px; border-radius: 999px; background: var(--ink); }
+#cuDlg .cu-finish .checkbox-label:has(input[type="radio"]:checked) { border-color: var(--ink); color: var(--ink); background: var(--surface); }
 </style>
 </head>
 <body>

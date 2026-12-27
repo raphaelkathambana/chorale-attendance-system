@@ -160,6 +160,9 @@ function apologyQueue(state) {
     apology(11, "2026-10-14", "Joy Wambui", "Hiatus Request", "request", "Pending", { reason: "Clinical rotation until January", returnBy: "2027-01-20", rawEndDate: '{"returnBy":"2027-01-20"}' }),
     apology(12, "2026-10-13", "Kevin Mutiso", "Rejoin Request", "request", "Pending", { reason: "Ready to come back after exams.", memberState: "unclear" }),
   ] : [];
+  // state.reqAlumnus (28 Dec): a member said in the course check that they've finished their course.
+  if (state && state.reqAlumnus) extra.push(apology(13, "2027-04-05", "Ian Mwangi", "Alumnus Request", "request", "Pending",
+    { reason: "Finished BCom (SBS). Said so in the April 2027 course check.", rawEndDate: '{"from":"course check","round":"2027-04"}' }));
   return [
     apology(2, "2026-10-14", "Brian Otieno", "Emergency", "emergency", "Pending", { onTime: false, reason: "Family emergency — had to travel home." }),
     apology(3, "2026-10-14", "Cynthia Achieng", "Absent", "absent", "Pending"),
@@ -338,7 +341,8 @@ const HOLD = { __hold: true };
 
 const DETAILS_FULL = { admissionNumber: "140370", courseFaculty: "SCES", courseName: "BBIT", nationality: "Kenyan", choirPart: "Bass", instruments: "",
   nokName: "Mary Otieno", nokPhone: "+254 722 000111", nokRelationship: "Mother", nokResidence: "Kisumu", residence: "Madaraka", dateOfBirth: "2004-03-18",
-  phoneNumber: "+254 711 222333", passportNumber: "AK1234567", nationalIdNumber: "34567890", gender: "M", yearOfStudy: "3", memberStatus: "On Hiatus" };
+  phoneNumber: "+254 711 222333", passportNumber: "AK1234567", nationalIdNumber: "34567890", gender: "M", yearOfStudy: "3", memberStatus: "On Hiatus",
+  yearStartsIn: "April", finalYear: false };   // course check (28 Dec): the member info panel's MOVES UP row
 const REDACTED_FOR_SECTION_ADMINS = ["passportNumber", "nationalIdNumber", "nokName", "nokPhone", "nokRelationship", "nokResidence"];
 
 // ─── Subscriptions (Scripts §14, backend 9 and 11 Nov 2026) ──────────────────
@@ -510,18 +514,26 @@ function subsFixtures(state) {
 // ─── Course / year check (Scripts §16, Phase 7, 27 Dec 2026) ─────────────────
 // Off by default so every other screen stays as it was (getMyCourseUpdate returns null: no line).
 // state.course: "due" (a round is open and the member hasn't checked yet)
+//   | "moved" (28 Dec: April round, moved up 2nd → 3rd) | "finishing" (April round, final year: asked whether they've finished)
 // state.courseSave: "hold" (Save stays in flight) | "already" (checked meanwhile in another tab)
-const COURSE_UPDATE = { round: "2027-01", label: "January 2027", startsOn: "2027-01-04",
-  current: { courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "2nd" },
+const COURSE_MONTHS = ["January", "April", "July", "November"];
+const COURSE_UPDATE = { round: "2027-01", label: "January 2027", startsOn: "2027-01-04", roundMonth: "January", months: COURSE_MONTHS,
+  current: { courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "2nd", yearStartsIn: "", finalYear: false }, moveUp: null, finishing: false,
   faculties: ["SBS", "SCES", "SHSS"], years: ["1st", "2nd", "3rd", "4th", "5th", "6th"] };
+const COURSE_MOVED = Object.assign({}, COURSE_UPDATE, { round: "2027-04", label: "April 2027", startsOn: "2027-04-05", roundMonth: "April",
+  current: { courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "3rd", yearStartsIn: "April", finalYear: false }, moveUp: { from: "2nd", to: "3rd" } });
+const COURSE_FINISHING = Object.assign({}, COURSE_MOVED, {
+  current: { courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "4th", yearStartsIn: "April", finalYear: true }, moveUp: null, finishing: true });
 function courseFixtures(state) {
+  const cur = () => (state.course === "due" ? COURSE_UPDATE : state.course === "moved" ? COURSE_MOVED : state.course === "finishing" ? COURSE_FINISHING : null);
   return {
-    getMyCourseUpdate: () => (state.course === "due" ? COURSE_UPDATE : null),
+    getMyCourseUpdate: () => cur(),
     saveMyCourseUpdate: v => {
       if (state.courseSave === "hold") return HOLD;
       if (state.courseSave === "already") throw new Error("You\u2019ve already checked your details this time. To change them again, use your profile.");
-      const c = COURSE_UPDATE.current, changed = v.courseFaculty !== c.courseFaculty || v.courseName !== c.courseName || v.yearOfStudy !== c.yearOfStudy;
-      return { success: true, changed, round: COURSE_UPDATE.round, current: { courseFaculty: v.courseFaculty, courseName: v.courseName, yearOfStudy: v.yearOfStudy } };
+      const c = (cur() || COURSE_UPDATE).current, changed = v.courseFaculty !== c.courseFaculty || v.courseName !== c.courseName || v.yearOfStudy !== c.yearOfStudy;
+      return { success: true, changed, round: (cur() || COURSE_UPDATE).round, alumnusRequested: v.finished === "yes", learned: false,
+               current: { courseFaculty: v.courseFaculty, courseName: v.courseName, yearOfStudy: v.yearOfStudy, yearStartsIn: v.yearStartsIn || "", finalYear: !!v.finalYear } };
     },
   };
 }
@@ -567,7 +579,8 @@ function fixtures(scenario, state) {
       return Object.assign({}, m, { membership: state.memberEdit === "unpaid" ? { state: "unpaid", detailStatus: "Unpaid Subscription", active: false, availableActions: [] }
         : state.memberEdit === "unclear" ? { state: "unclear", detailStatus: "Active", detailRaw: "Active", membersStatus: "Inactive", active: false, availableActions: [],
             tidy: { kind: "inactiveButActive", message: TIDY[0].message, choices: ["hiatus", "removed", "active"] } }
-        : { state: "active", detailStatus: "Active", active: true, availableActions: ["hiatus", "inactive"] }, choirPart: m.roles.Choir || "", bandRole: m.roles.Band || "", orchestraRole: m.roles.Orchestra || "", details: { courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "2", nationality: "Kenyan", gender: "F" } }); },
+        : { state: "active", detailStatus: "Active", active: true, availableActions: ["hiatus", "inactive"] }, choirPart: m.roles.Choir || "", bandRole: m.roles.Band || "", orchestraRole: m.roles.Orchestra || "", details: { courseFaculty: "SCES", courseName: "BBIT", yearOfStudy: "2", nationality: "Kenyan", gender: "F", yearStartsIn: "April", finalYear: false },
+      moveUpMonths: ["January", "April", "July", "November"] }); },   // course check fields in Edit Profile (28 Dec)
     // Section admins get passport, national ID and next of kin blank, listed in redacted[].
     getMemberDetails: () => {
       if (state.role !== "sectionAdmin") return Object.assign({}, DETAILS_FULL, { redacted: [] });

@@ -959,12 +959,17 @@ function renderApologiesView() {
        + '<div id="apologyQueueContent"><div class="loading"><div class="spinner"></div><div>Loading\u2026</div></div></div>';
 }
 
+// Membership requests (§15d): hiatus, leaving, and (28 Dec) alumnus from the course check.
+function isMshipReq(a) { return a.type === "Hiatus Request" || a.type === "Leave Request" || a.type === "Alumnus Request"; }
+function mshipKind(a) { return a.type === "Hiatus Request" ? "hiatus" : a.type === "Alumnus Request" ? "alumnus" : "leave"; }
+function mshipApproveLabel(a) { var k = mshipKind(a); return k === "hiatus" ? "Approve hiatus" : k === "alumnus" ? "Mark as alumnus" : "Approve leaving"; }
+
 // Level-1 buckets: every queue row is an apology, a transfer, or a change.
 var requestTypeFilter = "all";
 function reqBucket(a) {
   if (a.type === "Section Transfer") return "transfers";
   if (a.type === "Name Change" || a.type === "Restart Probation" || a.type === "Course Details" || a.type === "Rejoin Request"
-      || a.type === "Hiatus Request" || a.type === "Leave Request") return "changes";
+      || a.type === "Hiatus Request" || a.type === "Leave Request" || a.type === "Alumnus Request") return "changes";
   return "apologies";
 }
 function requestTypeChips() {
@@ -1124,8 +1129,8 @@ function renderApologyList() {
           h += '<button class="btn-export" style="border-color:var(--present);color:var(--present)" onclick="approveNameChange(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\')">Approve name change</button>';
         } else if (a.type === "Course Details") {
           h += '<button class="btn-export" style="border-color:var(--present);color:var(--present)" onclick="approveCourseDetailsChange(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\')">Approve change</button>';
-        } else if (a.type === "Hiatus Request" || a.type === "Leave Request") {
-          h += '<button class="btn-export" style="border-color:var(--present);color:var(--present)" onclick="approveMembershipRequestNow(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\',\'' + (a.type === "Hiatus Request" ? "hiatus" : "leave") + '\')">' + (a.type === "Hiatus Request" ? "Approve hiatus" : "Approve leaving") + '</button>';
+        } else if (isMshipReq(a)) {
+          h += '<button class="btn-export" style="border-color:var(--present);color:var(--present)" onclick="approveMembershipRequestNow(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\',\'' + mshipKind(a) + '\')">' + mshipApproveLabel(a) + '</button>';
         } else {
           h += '<button class="btn-export" style="border-color:var(--present);color:var(--present)" onclick="adminApprove(' + a.rowIndex + ')">Approve</button>';
         }
@@ -1194,6 +1199,7 @@ function renderApologyDetail() {
   if (a.status === "Pending" && a.type === "Rejoin Request")   statusLabel = "PENDING \u00b7 REJOIN REQUEST";
   if (a.status === "Pending" && a.type === "Hiatus Request")   statusLabel = "PENDING \u00b7 HIATUS REQUEST";
   if (a.status === "Pending" && a.type === "Leave Request")    statusLabel = "PENDING \u00b7 LEAVING REQUEST";
+  if (a.status === "Pending" && a.type === "Alumnus Request")  statusLabel = "PENDING \u00b7 ALUMNUS REQUEST";
   var isEmergency = a.kind === "emergency";
   var emPending = isEmergency && a.status === "Pending";
   if (emPending) statusLabel = "EMERGENCY \u00b7 AWAITING DECISION";
@@ -1254,6 +1260,17 @@ function renderApologyDetail() {
       +            '<span class="consequence-arrow">\u2192</span>' : '')
       +    '<span style="font-size:15px;font-weight:600;color:var(--ink)">' + esc(newC || '\u2014') + '</span>'
       + '</div>';
+  } else if (a.status === "Pending" && a.type === "Alumnus Request") {
+    var aFirst = ((a.name || "").trim().split(/\s+/)[0]) || "They";
+    h += '<div class="eyebrow" style="margin-bottom:8px">' + (isLocked() ? 'If approved' : 'If you approve') + '</div>'
+      +  '<div class="consequence-preview">'
+      +    '<span class="prob-tag" style="font-size:11px;padding:4px 9px;background:var(--present-bg);color:var(--present)">MEMBER</span>'
+      +    '<span class="consequence-arrow">\u2192</span>'
+      +    '<span class="inactive-tag" style="font-size:11px;padding:4px 9px">ALUMNUS \u00b7 INACTIVE</span>'
+      + '</div>'
+      +  '<p style="font-size:12.5px;color:var(--ink-600);line-height:1.55;margin-top:12px">' + esc(aFirst) + ' said in the course check that they\u2019ve finished their course. '
+      +  'Approving marks them as an alumnus: they come off the register today, and their history and points stay on file. To sing or play again they\u2019d send a rejoin request.'
+      +  ' They\u2019re emailed either way.</p>';
   } else if (a.status === "Pending" && (a.type === "Hiatus Request" || a.type === "Leave Request")) {
     var hFirst = ((a.name || "").trim().split(/\s+/)[0]) || "They", isH = a.type === "Hiatus Request";
     h += '<div class="eyebrow" style="margin-bottom:8px">' + (isLocked() ? 'If approved' : 'If you approve') + '</div>'
@@ -1326,9 +1343,9 @@ function renderApologyDetail() {
       h += a.memberState === "unclear"
         ? '<button class="btn btn-primary" style="padding:10px 22px;font-size:13px" disabled title="Settle the record first">Approve rejoin</button>'
         : '<button class="btn btn-primary" style="padding:10px 22px;font-size:13px" onclick="approveRejoin(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\')">' + (a.memberState === "hiatus" ? "Approve \u00b7 back from hiatus" : "Approve rejoin") + '</button>';
-    } else if (a.type === "Hiatus Request" || a.type === "Leave Request") {
+    } else if (isMshipReq(a)) {
       h += '<button class="btn btn-crimson" style="padding:10px 18px;font-size:13px" onclick="adminReject(' + a.rowIndex + ')">Decline</button>';
-      h += '<button class="btn btn-primary" style="padding:10px 22px;font-size:13px" onclick="approveMembershipRequestNow(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\',\'' + (a.type === "Hiatus Request" ? "hiatus" : "leave") + '\')">' + (a.type === "Hiatus Request" ? "Approve hiatus" : "Approve leaving") + '</button>';
+      h += '<button class="btn btn-primary" style="padding:10px 22px;font-size:13px" onclick="approveMembershipRequestNow(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\',\'' + mshipKind(a) + '\')">' + mshipApproveLabel(a) + '</button>';
     } else if (a.type === "Section Transfer") {
       h += '<button class="btn btn-crimson" style="padding:10px 18px;font-size:13px" onclick="adminReject(' + a.rowIndex + ')">Reject</button>';
       h += '<button class="btn btn-primary" style="padding:10px 22px;font-size:13px" onclick="approveSectionTransfer(' + a.rowIndex + ',\'' + esc(a.name).replace(/'/g, "\\'") + '\')">Approve transfer</button>';
@@ -1702,7 +1719,8 @@ function memberInfoHtml(name) {
          + (hidden ? '<span class="restricted" title="Full admins only">Restricted</span>' : v ? esc(v) : '<span class="nil">\u2014</span>') + '</span></div>';
   }
   function block(t, rows) { return '<div class="eyebrow" style="margin:14px 0 6px;font-size:9.5px">' + t + '</div><div class="md-box">' + rows + '</div>'; }
-  return block('Academic', row('FACULTY', d.courseFaculty) + row('COURSE', d.courseName) + row('YEAR', d.yearOfStudy))
+  var movesUp = [d.yearStartsIn ? 'In ' + d.yearStartsIn : '', d.finalYear ? 'final year' : ''].filter(Boolean).join(' \u00b7 ');
+  return block('Academic', row('FACULTY', d.courseFaculty) + row('COURSE', d.courseName) + row('YEAR', d.yearOfStudy) + row('MOVES UP', movesUp))
        + block('Personal', row('GENDER', d.gender) + row('BORN', fmtDob(d.dateOfBirth)) + row('NATIONALITY', d.nationality)
                + row('RESIDENCE', d.residence) + row('PASSPORT', d.passportNumber, 'passportNumber') + row('NATIONAL ID', d.nationalIdNumber, 'nationalIdNumber'))
        + block('Next of kin', row('NAME', d.nokName, 'nokName') + row('RELATIONSHIP', d.nokRelationship, 'nokRelationship') + row('PHONE', d.nokPhone, 'nokPhone') + row('RESIDENCE', d.nokResidence, 'nokResidence'))
@@ -2023,6 +2041,11 @@ function submitEditProfile() {
     nokRelationship:  (document.getElementById('epNokRel') || {}).value || '',
     nokResidence:     (document.getElementById('epNokRes') || {}).value || ''
   };
+  // Only when the form showed them (an older backend sends no moveUpMonths, so they're left alone).
+  if (document.getElementById('epStartsIn')) {
+    payload.details.yearStartsIn = document.getElementById('epStartsIn').value || '';
+    payload.details.finalYear = (document.getElementById('epFinalYear') || {}).value === 'yes';
+  }
   var btn = document.getElementById('btnSaveProfile');
   if (btn) { btn.disabled = true; btn.textContent = 'Saving\u2026'; }
   google.script.run
@@ -2134,6 +2157,17 @@ function renderEditProfile(m) {
     +   '<div class="form-group"><label class="form-label">Gender</label>'
     +     '<select id="epGender">' + obSelectOpts(['Male','Female'], d.gender || '', 'Select\u2026') + '</select></div>'
     + '</div>';
+  // Course check (Phase 7): the month their new year of study starts (they move up a year then)
+  // and whether it's their final year (then they're asked whether they've finished instead).
+  if (m.moveUpMonths) {
+    var epMonths = '<option value="">Not sure</option>';
+    m.moveUpMonths.forEach(function (mo) { epMonths += '<option value="' + esc(mo) + '"' + (mo === d.yearStartsIn ? ' selected' : '') + '>' + esc(mo) + '</option>'; });
+    h += '<div class="form-row">'
+      +   '<div class="form-group"><label class="form-label">New year starts in</label><select id="epStartsIn">' + epMonths + '</select></div>'
+      +   '<div class="form-group"><label class="form-label">Final year</label>'
+      +     '<select id="epFinalYear"><option value="no"' + (d.finalYear ? '' : ' selected') + '>No</option><option value="yes"' + (d.finalYear ? ' selected' : '') + '>Yes</option></select></div>'
+      + '</div>';
+  }
 
   h += '<div class="eyebrow" style="margin:14px 0 8px">Personal</div>'
     + '<div class="form-row">'
@@ -3582,7 +3616,7 @@ function approveNameChange(rowIndex, memberName) {
 
 // Request sub-line for the apology/requests queue (handles non-dated request types)
 function apologySubLine(a) {
-  if (a.type === "Section Transfer" || a.type === "Name Change" || a.type === "Course Details" || a.type === "Leave Request") return "REQUEST";
+  if (a.type === "Section Transfer" || a.type === "Name Change" || a.type === "Course Details" || a.type === "Leave Request" || a.type === "Alumnus Request") return "REQUEST";
   if (a.type === "Hiatus Request") return a.returnBy ? "BACK BY " + fmtDayMonUpper(a.returnBy) : "REQUEST";
   if (a.endDate) return formatDateDisplay(a.date) + " \u2192 " + formatDateDisplay(a.endDate);
   return a.date ? formatDateDisplay(a.date) : "REQUEST";
@@ -6909,13 +6943,14 @@ function approveRejoin(rowIndex, memberName) {
 function approveMembershipRequestNow(rowIndex, memberName, kind) {
   if (roBlock()) return;
   if (kind === "leave" && !confirm("Approve " + memberName + "'s request to leave? Their membership becomes inactive today.")) return;
+  if (kind === "alumnus" && !confirm("Mark " + memberName + " as an alumnus? Their membership becomes inactive today.")) return;
   var note = getReviewNote("Optional note to " + memberName + " (leave blank for none):");
   if (note === null) return;
   reqDecide(rowIndex, "Approving\u2026", function (ok, fail) {
     google.script.run.withSuccessHandler(ok).withFailureHandler(fail).approveMembershipRequest(rowIndex, memberName, note || "");
   }, function (r) {
-    var line = (kind === "hiatus" ? "On hiatus from today" : "Left \u00b7 membership inactive") + (r.emailed ? " \u00b7 member emailed" : "");
-    return { line: line, toast: memberName + (kind === "hiatus" ? " is on hiatus." : " has left the Chorale."), status: "APPROVED",
+    var line = (kind === "hiatus" ? "On hiatus from today" : kind === "alumnus" ? "Alumnus \u00b7 membership inactive" : "Left \u00b7 membership inactive") + (r.emailed ? " \u00b7 member emailed" : "");
+    return { line: line, toast: memberName + (kind === "hiatus" ? " is on hiatus." : kind === "alumnus" ? " is now an alumnus." : " has left the Chorale."), status: "APPROVED",
              after: function () { if (memberListData && memberListData.length) refreshMemberList(); } };
   });
 }
@@ -11296,7 +11331,7 @@ function myMembershipCardHtml(ms) {
            : '<span class="prob-tag" style="background:var(--present-bg);color:var(--present)">' + (ms.state === "rejoining" ? "REJOINING" : "ACTIVE") + '</span>')
     + '</div>';
   if (req) {
-    h += '<p class="mship-text"><b>' + (req.kind === "hiatus" ? "You’ve asked for a hiatus." : "You’ve asked to leave the Chorale.") + '</b> '
+    h += '<p class="mship-text"><b>' + (req.kind === "hiatus" ? "You’ve asked for a hiatus." : req.kind === "alumnus" ? "You’ve asked to be marked as an alumnus." : "You’ve asked to leave the Chorale.") + '</b> '
       +   'Nothing changes until an admin approves it, and you’ll get an email when they decide.'
       +   (req.returnBy ? ' You said you’d be back by ' + esc(niceDay(req.returnBy)) + '.' : '') + '</p>'
       + (req.reason ? '<div class="mship-reason">“' + esc(req.reason) + '”</div>' : '')
@@ -11392,6 +11427,10 @@ function xpBusy(fn, fmt) {
 // attendance (and on the hiatus and paused screens). Its panel saves straight to Member
 // Details, once a round, with no approval; later changes go through the profile's Course
 // details request. Busy → outcome in the panel → on Done the line folds away (§15a).
+// 28 Dec: the panel also asks which month their new year of study starts and whether it's
+// their final year. In that month the backend moves them up a year before the round (the
+// line and panel then say so), or, for a final year, asks whether they've finished: "yes"
+// sends the admins an Alumnus request (Requests tab).
 var myCourse = null, myCourseMount = "myCourseNudge";
 function loadMyCourseUpdate(mountId) {
   if (mountId) myCourseMount = mountId;
@@ -11408,24 +11447,59 @@ function paintMyCourseNudge() {
   var el = document.getElementById(myCourseMount); if (!el) return;
   var d = myCourse;
   if (!d || isLocked()) { el.innerHTML = ""; return; }
-  var now = courseNow(d.current);
-  el.innerHTML = '<div class="subs-nudge cu-nudge" id="cuNudge"><div class="t">Is your course and year still right?'
-    + '<span>' + (now ? "We have " + esc(now) + "." : "We don\u2019t have your course on file yet.") + ' Check it for ' + esc(d.label) + '.</span></div>'
+  var now = courseNow(d.current), t, sub;
+  if (d.finishing) {
+    t = "Have you finished your course?";
+    sub = "You told us " + (d.current && d.current.finalYear ? "this is your final year" : "you\u2019re in " + esc(d.current.yearOfStudy) + " year") + ". Tell us for " + esc(d.label) + ".";
+  } else if (d.moveUp) {
+    t = "We\u2019ve moved you up to " + esc(d.moveUp.to) + " year.";
+    sub = "Your new year of study starts in " + esc(d.current.yearStartsIn || d.roundMonth) + ". Check it\u2019s right for " + esc(d.label) + ".";
+  } else {
+    t = "Is your course and year still right?";
+    sub = (now ? "We have " + esc(now) + "." : "We don\u2019t have your course on file yet.") + " Check it for " + esc(d.label) + ".";
+  }
+  el.innerHTML = '<div class="subs-nudge cu-nudge" id="cuNudge"><div class="t">' + t + '<span>' + sub + '</span></div>'
     + '<button type="button" class="btn btn-secondary" onclick="openCourseUpdate()">Check</button></div>';
 }
 function openCourseUpdate() {
   var d = myCourse; if (!d || roBlock()) return;
   var c = d.current || {}, facs = (d.faculties || []).slice();
   if (c.courseFaculty && facs.indexOf(c.courseFaculty) === -1) facs.push(c.courseFaculty);
+  var months = (d.months || []).slice(), mOpts = '<option value="">Not sure</option>';
+  months.forEach(function (m) { mOpts += '<option value="' + esc(m) + '"' + (m === c.yearStartsIn ? " selected" : "") + '>' + esc(m) + '</option>'; });
+  var title, intro;
+  if (d.finishing) {
+    title = "Have you finished your course?";
+    intro = "You told us " + (c.finalYear ? "this is your final year" : "you\u2019re in " + esc(c.yearOfStudy) + " year") + ", and your new year of study starts in "
+      + esc(c.yearStartsIn || d.roundMonth) + ". If you\u2019ve finished, we\u2019ll ask an admin to mark you as an alumnus.";
+  } else if (d.moveUp) {
+    title = "You\u2019re now in " + esc(d.moveUp.to) + " year.";
+    intro = "Your new year of study starts in " + esc(c.yearStartsIn || d.roundMonth) + ", so we\u2019ve moved you up from " + esc(d.moveUp.from) + " to "
+      + esc(d.moveUp.to) + " year. If anything\u2019s wrong, change it below. It saves straight away, with no approval.";
+  } else {
+    title = "Your course and year.";
+    intro = "It\u2019s the " + esc(d.label) + " course check. Make sure these are right, then save. It saves straight away, with no approval.";
+  }
   subsOpenDialog("cuDlg",
-      '<h3 id="cuDlgTitle">Your course and year.</h3>'
-    + '<p>It\u2019s the ' + esc(d.label) + ' course check. Make sure these are right, then save. It saves straight away, with no approval.</p>'
+      '<h3 id="cuDlgTitle">' + title + '</h3>'
+    + '<p>' + intro + '</p>'
+    + (d.finishing
+        ? '<div class="form-group cu-finish" role="radiogroup" aria-labelledby="cuDlgTitle">'
+          + '<label class="checkbox-label"><input type="radio" name="cuFinished" value="yes" onchange="cuSync()"> Yes, I\u2019ve finished</label>'
+          + '<label class="checkbox-label"><input type="radio" name="cuFinished" value="no" onchange="cuSync()"> No, not yet</label></div>'
+        : '')
     + '<div class="form-group"><label class="form-label" for="cuFaculty">Faculty</label>'
     +   '<select id="cuFaculty" onchange="cuSync()">' + obSelectOpts(facs, c.courseFaculty || "", "Select faculty\u2026") + '</select></div>'
     + '<div class="form-group"><label class="form-label" for="cuCourse">Course</label>'
     +   '<input type="text" id="cuCourse" maxlength="120" value="' + esc(c.courseName || "") + '" oninput="cuSync()" placeholder="e.g. BSc Computer Science"></div>'
-    + '<div class="form-group"><label class="form-label" for="cuYear">Year of study</label>'
-    +   '<select id="cuYear" onchange="cuSync()">' + obSelectOpts(d.years || [], c.yearOfStudy || "", "Select year\u2026") + '</select></div>'
+    + '<div class="form-row cu-row">'
+    +   '<div class="form-group"><label class="form-label" for="cuYear">Year of study</label>'
+    +     '<select id="cuYear" onchange="cuSync()">' + obSelectOpts(d.years || [], c.yearOfStudy || "", "Select year\u2026") + '</select></div>'
+    +   '<div class="form-group"><label class="form-label" for="cuStarts">New year starts in</label>'
+    +     '<select id="cuStarts" onchange="cuSync()">' + mOpts + '</select></div>'
+    + '</div>'
+    + '<p class="cu-hint">We\u2019ll move you up a year in that month and ask you to confirm it.</p>'
+    + '<div class="form-group cu-final"><label class="checkbox-label"><input type="checkbox" id="cuFinal"' + (c.finalYear ? " checked" : "") + ' onchange="cuSync()"> This is my final year</label></div>'
     + '<div class="subs-err" id="cuErr" role="alert"></div>'
     + '<div class="dialog-actions"><button type="button" class="btn btn-secondary" onclick="subsCloseDialog(\'cuDlg\')">Not now</button>'
     +   '<button type="button" class="btn btn-primary" id="cuSave" onclick="saveCourseUpdate(this)">Yes, this is right</button></div>');
@@ -11433,15 +11507,20 @@ function openCourseUpdate() {
 }
 function cuVals() {
   function v(id) { var e = document.getElementById(id); return e ? String(e.value || "") : ""; }
-  return { courseFaculty: v("cuFaculty"), courseName: v("cuCourse").replace(/\s+/g, " ").trim(), yearOfStudy: v("cuYear") };
+  var fin = document.querySelector('#cuDlg input[name="cuFinished"]:checked'), fy = document.getElementById("cuFinal");
+  var out = { courseFaculty: v("cuFaculty"), courseName: v("cuCourse").replace(/\s+/g, " ").trim(), yearOfStudy: v("cuYear"),
+              yearStartsIn: v("cuStarts"), finalYear: !!(fy && fy.checked) };
+  if (myCourse && myCourse.finishing) out.finished = fin ? fin.value : "";
+  return out;
 }
-// The button says what pressing it does: confirm unchanged details, or save the changes.
+// The button says what pressing it does: send the alumnus request, confirm unchanged details, or save the changes.
 function cuSync() {
   var d = myCourse, b = document.getElementById("cuSave"); if (!d || !b) return;
   var v = cuVals(), c = d.current || {};
-  var changed = v.courseFaculty !== (c.courseFaculty || "") || v.courseName !== (c.courseName || "") || v.yearOfStudy !== (c.yearOfStudy || "");
-  b.textContent = changed ? "Save changes" : "Yes, this is right";
-  b.disabled = !(v.courseFaculty && v.courseName && v.yearOfStudy);
+  var changed = v.courseFaculty !== (c.courseFaculty || "") || v.courseName !== (c.courseName || "") || v.yearOfStudy !== (c.yearOfStudy || "")
+             || v.yearStartsIn !== (c.yearStartsIn || "") || v.finalYear !== !!c.finalYear;
+  b.textContent = v.finished === "yes" ? "Send to an admin" : changed ? "Save changes" : "Yes, this is right";
+  b.disabled = !(v.courseFaculty && v.courseName && v.yearOfStudy) || (d.finishing && !v.finished);
   var e = document.getElementById("cuErr"); if (e) e.textContent = "";
 }
 function cuLock(on) {
@@ -11457,11 +11536,19 @@ function saveCourseUpdate(btn) {
   google.script.run.withSuccessHandler(function (r) {
     done(); cuLock(false);
     r = r || {};
+    var was = myCourse || {}, c = r.current || {};
     myCourse = null;
-    subsDialogDone("cuDlg", r.changed ? "Saved." : "Thanks \u2014 that\u2019s confirmed.",
-      (r.changed ? "Your details are now <b>" + esc(courseNow(r.current)) + "</b>."
-                 : "Your details stay as they are: <b>" + esc(courseNow(r.current)) + "</b>.")
-      + " To change them again later, use your profile.");
+    var title, body;
+    if (r.alumnusRequested) {
+      title = "Sent to an admin.";
+      body = "We\u2019ve asked an admin to mark you as an alumnus. You\u2019ll get an email when they decide.";
+    } else {
+      var other = c.yearStartsIn !== ((was.current || {}).yearStartsIn || "") || !!c.finalYear !== !!(was.current || {}).finalYear;
+      title = (r.changed || other) ? "Saved." : was.moveUp ? "Thanks \u2014 you\u2019re in " + esc(c.yearOfStudy) + " year." : "Thanks \u2014 that\u2019s confirmed.";
+      body = ((r.changed || other) ? "Your details are now <b>" : "Your details stay as they are: <b>") + esc(courseNow(c)) + "</b>.";
+      if (c.yearStartsIn) body += " We\u2019ll move you up a year in " + esc(c.yearStartsIn) + (c.finalYear ? ", or ask whether you\u2019ve finished, as it\u2019s your final year" : "") + ".";
+    }
+    subsDialogDone("cuDlg", title, body + (r.alumnusRequested ? "" : " To change them again later, use your profile."));
     cuFoldOnClose();
   }).withFailureHandler(function (e) {
     done(); cuLock(false);

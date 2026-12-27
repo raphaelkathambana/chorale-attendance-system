@@ -86,6 +86,9 @@ var EDITOR_ROLLOVER_START_DATE = "";
 var COURSE_UPDATE_MONTHS = [1, 4, 7, 11];
 var COURSE_UPDATE_WEEKDAY = 1;
 var COURSE_UPDATE_SKIP_STATUSES = ["Left", "Memorial"];
+//   COURSE_MOVEUP_STATUSES: Member Status values whose year of study moves up by itself, in the
+//     month the member told the course check their new year starts.
+var COURSE_MOVEUP_STATUSES = ["Active", "Rejoining", "On Hiatus", "Unpaid Subscription"];
 
 // ======================= END OF CONFIG =======================
 // When you paste a new version, keep YOUR values above this line and replace
@@ -4991,6 +4994,9 @@ function readMemberDetails_(ss, member) {
         nationalIdNumber: dd[r][16].toString(),
         gender: g != null ? dd[r][g].toString() : "",
         yearOfStudy: y != null ? dd[r][y].toString() : "",
+        // Course check (Phase 7): the month their new year of study starts, and whether it's their final year.
+        yearStartsIn: dmap["year starts in"] != null ? cuCleanMonth_(dd[r][dmap["year starts in"]]) : "",
+        finalYear: dmap["final year"] != null && String(dd[r][dmap["final year"]] || "").trim().toLowerCase() === "yes",
         memberStatus: dmap["member status"] != null ? canonDetailStatus_(dd[r][dmap["member status"]]) : "",
         memberStatusRaw: dmap["member status"] != null ? dd[r][dmap["member status"]].toString().trim() : ""
       };
@@ -5040,7 +5046,8 @@ function getMemberForEdit(memberName) {
     orchestraRole: (member.roles && member.roles["Orchestra"]) || "",
     active: member.active,
     profilePhoto: driveAvatarDataUri_(member.profilePhotoRaw),
-    details: details
+    details: details,
+    moveUpMonths: cuMonthNames_()      // choices for "New year of study starts in"
   };
 }
 
@@ -5154,6 +5161,12 @@ function adminUpdateMember(p) {
     setD("Next of Kin Residence", d.nokResidence);
     setD("Gender", d.gender);
     setD("Year of Study", d.yearOfStudy);
+    // Course check fields: only sent by the newer Edit Profile form; the columns are added if missing.
+    if (d.yearStartsIn !== undefined || d.finalYear !== undefined) {
+      dmap = cuEnsureDetailCols_(detailSheet);
+      if (d.yearStartsIn !== undefined) setD(CU_STARTS_IN_HEADER_, cuCleanMonth_(d.yearStartsIn));
+      if (d.finalYear !== undefined) setD(CU_FINAL_YEAR_HEADER_, d.finalYear ? "Yes" : "");
+    }
     if (d.memberStatus !== undefined) setD("Member Status", d.memberStatus);
   }
 
@@ -7744,7 +7757,8 @@ function dailyTasks_() {
   step("Course check", function () {
     var r = cuDailyTasks_(getLiveSpreadsheet_(), 90000) || {};
     if (!r.round || r.closed) return "";
-    return r.round + ": emailed " + (r.emailed || 0) + (r.failed ? ", failed " + r.failed : "") + (r.stoppedAt ? ", stopped early at " + r.stoppedAt : "");
+    return r.round + ": " + (r.moved ? "moved up " + r.moved + ", " : "") + (r.asked ? "asked " + r.asked + " if finished, " : "") +
+           "emailed " + (r.emailed || 0) + (r.failed ? ", failed " + r.failed : "") + (r.stoppedAt ? ", stopped early at " + r.stoppedAt : "");
   });
   step("Apology cleanup", function () { autoCloseUnneededApologies_(getSpreadsheet_()); });
   step("AU sweep", function () { syncConsecutiveAuOffenses_(getSpreadsheet_()); });
@@ -10146,7 +10160,7 @@ function rejectApology(rowIndex, note) {
   var declinedMail = false;
   if (isMembershipRequestType_(apologyType)) {
     declinedMail = membershipRequestEmail_(String(data[2] || ""), memberName, apologyType, false, note);
-    logActivity_("Declined " + (apologyType === MEMBERSHIP_REQUEST_TYPES_.hiatus ? "hiatus" : "leave") + " request",
+    logActivity_(MEMBERSHIP_KIND_WORDS_[membershipRequestKind_(apologyType)].declined,
                  memberName, note ? "Note: " + note : "");
     return { success: true, newStatus: newStatus, cascaded: 0, emailed: declinedMail };
   }
@@ -12894,17 +12908,33 @@ function fixMembershipSpellingsCore_() {
 
 // ---------- Hiatus and leaving, asked for from the profile ----------
 var MEMBERSHIP_REQUEST_TYPES_ = { hiatus: "Hiatus Request", leave: "Leave Request" };
-// The two join REQUEST_TYPES (in the settings block above), so every apology reader skips
+// A member who says in the course check that they've finished their course: approving it
+// marks them Alumnus (inactive, history kept). Only the course check sends it.
+var ALUMNUS_REQUEST_TYPE_ = "Alumnus Request";
+// These join REQUEST_TYPES (in the settings block above), so every apology reader skips
 // them like the other requests. Runs as the script loads, before any function is called.
 (function () {
-  [MEMBERSHIP_REQUEST_TYPES_.hiatus, MEMBERSHIP_REQUEST_TYPES_.leave].forEach(function (t) {
+  [MEMBERSHIP_REQUEST_TYPES_.hiatus, MEMBERSHIP_REQUEST_TYPES_.leave, ALUMNUS_REQUEST_TYPE_].forEach(function (t) {
     if (REQUEST_TYPES.indexOf(t) === -1) REQUEST_TYPES.push(t);
   });
 })();
 function isMembershipRequestType_(t) {
   t = String(t || "").trim();
-  return t === MEMBERSHIP_REQUEST_TYPES_.hiatus || t === MEMBERSHIP_REQUEST_TYPES_.leave;
+  return t === MEMBERSHIP_REQUEST_TYPES_.hiatus || t === MEMBERSHIP_REQUEST_TYPES_.leave || t === ALUMNUS_REQUEST_TYPE_;
 }
+/** "hiatus" | "leave" | "alumnus" for a membership request type. */
+function membershipRequestKind_(t) {
+  t = String(t || "").trim();
+  return t === MEMBERSHIP_REQUEST_TYPES_.hiatus ? "hiatus" : t === ALUMNUS_REQUEST_TYPE_ ? "alumnus" : "leave";
+}
+var MEMBERSHIP_KIND_WORDS_ = {
+  hiatus:  { asked: "Asked for a hiatus", approved: "Approved hiatus request", declined: "Declined hiatus request", withdrew: "Withdrew hiatus request",
+             subject: "Hiatus request — ", title: "Hiatus Request" },
+  leave:   { asked: "Asked to leave", approved: "Approved leave request", declined: "Declined leave request", withdrew: "Withdrew leave request",
+             subject: "Leaving request — ", title: "Leaving Request" },
+  alumnus: { asked: "Asked to be marked Alumnus", approved: "Approved alumnus request", declined: "Declined alumnus request", withdrew: "Withdrew alumnus request",
+             subject: "Finished their course — ", title: "Alumnus Request" }
+};
 // The request row keeps its details as JSON in the End Date column, like Course Details.
 function membershipRequestReturnBy_(raw) {
   try { var o = JSON.parse(String(raw || "")); return o && o.returnBy ? String(o.returnBy) : ""; } catch (e) { return ""; }
@@ -12919,7 +12949,7 @@ function myMembershipInfo_(ss, member) {
   for (var i = data.length - 1; i >= 1; i--) {
     if (String(data[i][1] || "").trim() !== member.name) continue;
     if (!isMembershipRequestType_(data[i][3]) || String(data[i][8]) !== "Pending") continue;
-    out.request = { rowIndex: i + 1, kind: String(data[i][3]).trim() === MEMBERSHIP_REQUEST_TYPES_.hiatus ? "hiatus" : "leave",
+    out.request = { rowIndex: i + 1, kind: membershipRequestKind_(data[i][3]),
                     reason: String(data[i][4] || ""), submittedAt: String(data[i][5] || ""),
                     returnBy: membershipRequestReturnBy_(data[i][9]) };
     break;
@@ -12950,10 +12980,22 @@ function requestMembershipChangeCore_(kind, reason, returnBy) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(returnBy)) throw new Error("Pick a return date from the calendar.");
     if (returnBy <= todayStr_()) throw new Error("The return date has to be after today.");
   }
+  membershipRequestAppend_(ss, { name: member.name, email: email }, type, reason, { returnBy: returnBy });
+  return { success: true, kind: kind, returnBy: returnBy };
+}
+
+/**
+ * Adds a membership request row (hiatus, leave or alumnus) for the admins, under the script
+ * lock, refusing if the member already has one waiting; logs it and emails the admins.
+ * extra goes into the End Date column as JSON (returnBy for hiatus). Returns { rowIndex }.
+ */
+function membershipRequestAppend_(ss, member, type, reason, extra) {
+  var kind = membershipRequestKind_(type), words = MEMBERSHIP_KIND_WORDS_[kind];
+  var returnBy = (extra && extra.returnBy) || "";
   var sheet = ensureApologiesSheet_(ss);
   var lock = LockService.getScriptLock();
   try { lock.waitLock(15000); } catch (e) { throw new Error("The system is busy - please try again in a moment."); }
-  var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm:ss");
+  var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm:ss"), rowIndex;
   try {
     var data = sheet.getDataRange().getValues();
     for (var i = 1; i < data.length; i++) {
@@ -12961,24 +13003,25 @@ function requestMembershipChangeCore_(kind, reason, returnBy) {
         throw new Error("You already have a request waiting for an admin. Withdraw it first if you want to change it.");
       }
     }
-    sheet.appendRow([todayStr_(), member.name, email, type, subsCellText_(reason, 500), now, "", "N/A", "Pending",
-                     JSON.stringify({ returnBy: returnBy }), ""]);
+    sheet.appendRow([todayStr_(), member.name, member.email || "", type, subsCellText_(reason, 500), now, "", "N/A", "Pending",
+                     JSON.stringify(extra || {}), ""]);
+    rowIndex = sheet.getLastRow();
     SpreadsheetApp.flush();
   } finally { lock.releaseLock(); }
-  logActivity_(kind === "hiatus" ? "Asked for a hiatus" : "Asked to leave", member.name,
-               (returnBy ? "Back by " + returnBy + " | " : "") + "Reason: " + reason);
+  logActivity_(words.asked, member.name, (returnBy ? "Back by " + returnBy + " | " : "") + "Reason: " + reason);
   try {
     var admins = getAdminEmails_(ss);
     if (admins.length) {
-      MailApp.sendEmail({ to: admins.join(","), name: EMAIL_FROM_NAME,
-        subject: (kind === "hiatus" ? "Hiatus request — " : "Leaving request — ") + member.name,
-        htmlBody: buildEmail_("<p><b>" + subsEsc_(member.name) + "</b> has asked " +
-          (kind === "hiatus" ? "for a <b>hiatus</b>" + (returnBy ? ", back by " + subsEsc_(niceDate_(returnBy)) : "") : "to <b>leave the Chorale</b>") +
-          ".</p><p>Reason: " + subsEsc_(reason) + "</p><p>Approve or decline it in the app, under Requests.</p>",
-          { headerTitle: kind === "hiatus" ? "Hiatus Request" : "Leaving Request", signatureKey: "general" }) });
+      var what = kind === "hiatus" ? "for a <b>hiatus</b>" + (returnBy ? ", back by " + subsEsc_(niceDate_(returnBy)) : "")
+               : kind === "alumnus" ? "to be marked as an <b>alumnus</b>: they’ve finished their course"
+               : "to <b>leave the Chorale</b>";
+      MailApp.sendEmail({ to: admins.join(","), name: EMAIL_FROM_NAME, subject: words.subject + member.name,
+        htmlBody: buildEmail_("<p><b>" + subsEsc_(member.name) + "</b> has asked " + what + ".</p><p>" +
+          (kind === "alumnus" ? "" : "Reason: ") + subsEsc_(reason) + "</p><p>Approve or decline it in the app, under Requests.</p>",
+          { headerTitle: words.title, signatureKey: "general" }) });
     }
   } catch (e) { Logger.log("membership request notify: " + e); }
-  return { success: true, kind: kind, returnBy: returnBy };
+  return { rowIndex: rowIndex };
 }
 
 /** MEMBER - withdraw their own hiatus / leave request while it's still waiting. */
@@ -12998,7 +13041,7 @@ function withdrawMembershipRequestCore_(rowIndex) {
   if (String(row[8]) !== "Pending") throw new Error("An admin has already decided that request. Reload to see it.");
   sheet.getRange(rowIndex, 9).setValue("Withdrawn");
   sheet.getRange(rowIndex, 11).setValue("Withdrawn by the member");
-  logActivity_("Withdrew " + (String(row[3]).trim() === MEMBERSHIP_REQUEST_TYPES_.hiatus ? "hiatus" : "leave") + " request", member.name, "");
+  logActivity_(MEMBERSHIP_KIND_WORDS_[membershipRequestKind_(row[3])].withdrew, member.name, "");
   return { success: true };
 }
 
@@ -13021,27 +13064,36 @@ function approveMembershipRequestCore_(rowIndex, memberName, note) {
   var m = null;
   readAllMembers_(ss).forEach(function (x) { if (x.name === memberName) m = x; });
   if (!m) throw new Error("Member not found: " + memberName);
-  if (!m.active) throw new Error(memberName + "’s membership is already inactive.");
-  var hiatus = type === MEMBERSHIP_REQUEST_TYPES_.hiatus;
-  setMembershipState_(ss, memberName, "Inactive", hiatus ? "On Hiatus" : "Left", todayStr_());
+  var kind = membershipRequestKind_(type), hiatus = kind === "hiatus";
+  // Alumnus: also from a break or an unpaid pause (the course check asks them too).
+  if (kind === "alumnus") {
+    if (canonDetailStatus_(getMemberDetailStatus_(ss, memberName)) === "Alumnus") throw new Error(memberName + " is already marked Alumnus.");
+  } else if (!m.active) throw new Error(memberName + "’s membership is already inactive.");
+  setMembershipState_(ss, memberName, "Inactive", hiatus ? "On Hiatus" : kind === "alumnus" ? "Alumnus" : "Left", todayStr_());
   note = String(note || "").trim();
   sheet.getRange(rowIndex, 9).setValue("Approved");
-  sheet.getRange(rowIndex, 11).setValue(note || (hiatus ? "Approved — on hiatus" : "Approved — left the Chorale"));
+  sheet.getRange(rowIndex, 11).setValue(note || (hiatus ? "Approved — on hiatus" : kind === "alumnus" ? "Approved — alumnus" : "Approved — left the Chorale"));
   var returnBy = membershipRequestReturnBy_(row[9]);
-  logActivity_(hiatus ? "Approved hiatus request" : "Approved leave request", memberName,
+  logActivity_(MEMBERSHIP_KIND_WORDS_[kind].approved, memberName,
                (returnBy ? "Back by " + returnBy : "") + (note ? (returnBy ? " | " : "") + "Note: " + note : ""));
   var emailed = membershipRequestEmail_(String(row[2] || "") || m.email, memberName, type, true, note, returnBy);
-  return { success: true, name: memberName, kind: hiatus ? "hiatus" : "leave", emailed: emailed };
+  return { success: true, name: memberName, kind: kind, emailed: emailed };
 }
 
 /** Tells the member what was decided. Returns true when the email went out. */
 function membershipRequestEmail_(to, memberName, type, approved, note, returnBy) {
   if (!to) return false;
-  var hiatus = type === MEMBERSHIP_REQUEST_TYPES_.hiatus;
+  var kind = membershipRequestKind_(type), hiatus = kind === "hiatus";
   var first = subsEsc_(String(memberName || "").split(" ")[0] || "there");
   var appUrl = APP_URL || ScriptApp.getService().getUrl();
   var body;
-  if (approved && hiatus) {
+  if (kind === "alumnus") {
+    body = approved
+      ? "<p>Hi " + first + ",</p><p>Congratulations on finishing your course! You’re now marked as an <b>alumnus</b> of the Chorale. " +
+        "Your attendance history and points stay on file, and you’re off the rehearsal register.</p>" +
+        "<p>If you’d like to keep singing or playing with us, sign in and send a rejoin request.</p>"
+      : "<p>Hi " + first + ",</p><p>Your request to be marked as an alumnus wasn’t approved, so your membership stays as it was.</p>";
+  } else if (approved && hiatus) {
     body = "<p>Hi " + first + ",</p><p>Your hiatus has been approved. Your place is held, and rehearsals carry on without you being marked absent" +
       (returnBy ? ". You said you’d be back by <b>" + subsEsc_(niceDate_(returnBy)) + "</b>" : "") + ".</p>" +
       "<p>When you’re ready to come back, let an admin know and you’ll return straight to active, with no probation.</p>";
@@ -13057,6 +13109,7 @@ function membershipRequestEmail_(to, memberName, type, approved, note, returnBy)
   try {
     MailApp.sendEmail({ to: to, name: EMAIL_FROM_NAME,
       subject: hiatus ? (approved ? "Your hiatus is approved" : "About your hiatus request")
+             : kind === "alumnus" ? (approved ? "You’re now a Chorale alumnus" : "About your alumnus request")
                       : (approved ? "You’ve left the Chorale" : "About your request to leave"),
       htmlBody: buildEmail_(body, { headerTitle: "Membership Update", signatureKey: "general" }) });
     return true;
@@ -13071,16 +13124,36 @@ function membershipRequestEmail_(to, memberName, type, approved, note, returnBy)
 //  banner until they check their details in a short panel and save. A save in the panel
 //  goes straight to Member Details, with no approval, once per round; later corrections
 //  go through the profile's Course details request as before.
+//
+//  Moving up a year (28 Dec): courses move up in different months, so each member tells
+//  the app which check month their new year of study starts in ("Year Starts In" in Member
+//  Details; asked in the panel, or learned the first time they move themselves up in a
+//  check). In that month, before the emails go out, their year moves up by one and the
+//  panel asks them to confirm it. Members who ticked "This is my final year" (or are in
+//  6th year) aren't moved: the panel asks whether they've finished, and "yes" sends the
+//  admins an Alumnus request. Only the statuses in COURSE_MOVEUP_STATUSES move up.
+//  Every move is written to the round's Course Updates row (Moved From / Moved To), and
+//  undoCourseMoveUps() (editor) puts back the ones members haven't confirmed yet.
+//
 //  The settings live in the config block; the fallbacks below keep this working if a
 //  pasted Code.gs keeps an older config block without them.
 // =====================================================================================
 var COURSE_UPDATES_SHEET = "Course Updates";
-var COURSE_UPDATES_HEADERS_ = ["Round", "Name", "Email", "Emailed At", "Updated At", "Course Faculty", "Course Name", "Year of Study", "Changed"];
+var COURSE_UPDATES_HEADERS_ = ["Round", "Name", "Email", "Emailed At", "Updated At", "Course Faculty", "Course Name", "Year of Study", "Changed",
+                               "Moved From", "Moved To", "Moved At", "Undone At", "Starts In", "Final Year", "Finished"];
 var COURSE_UPDATE_YEARS_ = ["1st", "2nd", "3rd", "4th", "5th", "6th"];
 var COURSE_UPDATE_CATCHUP_DAYS_ = 7;          // emails not sent on the round's first day go out on the following days
 var COURSE_UPDATE_SINCE_PROP_ = "COURSE_UPDATES_SINCE";
 var COURSE_UPDATE_LOG_ACTION_ = "Updated course details (course check)";
-SHEET_SCHEMAS[COURSE_UPDATES_SHEET] = { order: false, headers: COURSE_UPDATES_HEADERS_.slice() };
+var COURSE_MOVEUP_LOG_ACTION_ = "Moved up a year (course check)";
+var CU_STARTS_IN_HEADER_ = "Year Starts In";  // Member Details: the month name, e.g. "April"; blank = not known yet
+var CU_FINAL_YEAR_HEADER_ = "Final Year";     // Member Details: "Yes" when the member said it's their final year
+var CU_MONTH_NAMES_ = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+// Who can see the banner: active members in the app, and members on hiatus or paused for an
+// unpaid subscription on their sign-in screens. Anyone else inactive (alumni, removed) has
+// no screen that shows it, so the round doesn't email them.
+var CU_INACTIVE_WITH_BANNER_ = ["On Hiatus", "Unpaid Subscription"];
+SHEET_SCHEMAS[COURSE_UPDATES_SHEET] = { order: false, headers: COURSE_UPDATES_HEADERS_.slice(0, 9) };
 
 function cuMonths_() {
   var m = (typeof COURSE_UPDATE_MONTHS !== "undefined" && COURSE_UPDATE_MONTHS && COURSE_UPDATE_MONTHS.length) ? COURSE_UPDATE_MONTHS : [1, 4, 7, 11];
@@ -13094,6 +13167,27 @@ function cuSkipStatuses_() {
   var s = (typeof COURSE_UPDATE_SKIP_STATUSES !== "undefined" && COURSE_UPDATE_SKIP_STATUSES) ? COURSE_UPDATE_SKIP_STATUSES : ["Left", "Memorial"];
   return s.map(function (x) { return canonDetailStatus_(x); });
 }
+function cuMoveUpStatuses_() {
+  var s = (typeof COURSE_MOVEUP_STATUSES !== "undefined" && COURSE_MOVEUP_STATUSES) ? COURSE_MOVEUP_STATUSES : ["Active", "Rejoining", "On Hiatus", "Unpaid Subscription"];
+  return s.map(function (x) { return canonDetailStatus_(x); });
+}
+/** The check months as names, in calendar order: ["January", "April", "July", "November"]. */
+function cuMonthNames_() {
+  return cuMonths_().slice().sort(function (a, b) { return a - b; }).map(function (m) { return CU_MONTH_NAMES_[m - 1]; });
+}
+/** "April" for round "2027-04". */
+function cuRoundMonthName_(round) { return round ? CU_MONTH_NAMES_[parseInt(round.id.slice(5, 7), 10) - 1] : ""; }
+/** A stored month that is still one of the check months, or "". */
+function cuCleanMonth_(v) {
+  v = String(v || "").trim();
+  var hit = cuMonthNames_().filter(function (m) { return m.toLowerCase() === v.toLowerCase(); })[0];
+  return hit || "";
+}
+function cuNextYear_(y) {
+  var i = COURSE_UPDATE_YEARS_.indexOf(String(y || "").trim());
+  return i >= 0 && i < COURSE_UPDATE_YEARS_.length - 1 ? COURSE_UPDATE_YEARS_[i + 1] : "";
+}
+function cuNow_() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm:ss"); }
 
 /** yyyy-MM-dd of the first COURSE_UPDATE_WEEKDAY in that month (month 1-12). */
 function cuRoundStart_(year, month) {
@@ -13114,7 +13208,6 @@ function cuSince_() {
 function cuCurrentRound_(today) {
   today = today || todayStr_();
   var since = cuSince_(), y = parseInt(today.slice(0, 4), 10), best = null;
-  var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   [y - 1, y].forEach(function (yr) {
     cuMonths_().forEach(function (m) {
       var start = cuRoundStart_(yr, m);
@@ -13122,61 +13215,84 @@ function cuCurrentRound_(today) {
       // within that round's catch-up days (installed a day or two late still gets it).
       var sp = start.split("-"), lastDay = Utilities.formatDate(new Date(+sp[0], +sp[1] - 1, +sp[2] + COURSE_UPDATE_CATCHUP_DAYS_, 12), Session.getScriptTimeZone(), "yyyy-MM-dd");
       if (start <= today && (start >= since || since <= lastDay) && (!best || start > best.startsOn)) {
-        best = { id: yr + "-" + (m < 10 ? "0" : "") + m, startsOn: start, label: MONTHS[m - 1] + " " + yr };
+        best = { id: yr + "-" + (m < 10 ? "0" : "") + m, startsOn: start, label: CU_MONTH_NAMES_[m - 1] + " " + yr };
       }
     });
   });
   return best;
 }
 
+/** The Course Updates sheet, created if missing; headers added on the right if it's older. */
 function ensureCourseUpdatesSheet_(ss) {
   var sh = ss.getSheetByName(COURSE_UPDATES_SHEET);
   if (!sh) {
     sh = ss.insertSheet(COURSE_UPDATES_SHEET);
     sh.getRange(1, 1, 1, COURSE_UPDATES_HEADERS_.length).setValues([COURSE_UPDATES_HEADERS_]).setFontWeight("bold");
     sh.setFrozenRows(1);
+    return sh;
   }
+  var hm = headerIndexMap_(sh), add = COURSE_UPDATES_HEADERS_.filter(function (h) { return hm[h.toLowerCase()] == null; });
+  if (add.length) sh.getRange(1, sh.getLastColumn() + 1, 1, add.length).setValues([add]).setFontWeight("bold");
   return sh;
 }
 
-/** This round's rows, by member name: { name: { row, emailedAt, updatedAt } }. */
+/** Member Details with the two move-up columns, added on the right if missing. Returns its header map. */
+function cuEnsureDetailCols_(sheet) {
+  var hm = headerIndexMap_(sheet), add = [CU_STARTS_IN_HEADER_, CU_FINAL_YEAR_HEADER_].filter(function (h) { return hm[h.toLowerCase()] == null; });
+  if (add.length) {
+    sheet.getRange(1, sheet.getLastColumn() + 1, 1, add.length).setValues([add]).setFontWeight("bold");
+    hm = headerIndexMap_(sheet);
+  }
+  return hm;
+}
+
+/** This round's rows, by member name: { name: { row, emailedAt, updatedAt, movedFrom, movedTo, movedAt, undoneAt, finished } }. */
 function cuRoundRows_(ss, roundId) {
   var out = {}, sh = ss.getSheetByName(COURSE_UPDATES_SHEET);
   if (!sh || sh.getLastRow() < 2) return out;
   var hm = headerIndexMap_(sh), data = sh.getDataRange().getValues();
+  function v(r, h) { return hm[h] != null ? String(r[hm[h]] == null ? "" : r[hm[h]]).trim() : ""; }
   for (var i = 1; i < data.length; i++) {
-    if (String(data[i][hm["round"]] || "").trim() !== roundId) continue;
-    var nm = String(data[i][hm["name"]] || "").trim(); if (!nm) continue;
-    out[nm] = { row: i + 1, emailedAt: String(data[i][hm["emailed at"]] || ""), updatedAt: String(data[i][hm["updated at"]] || "") };
+    if (v(data[i], "round") !== roundId) continue;
+    var nm = v(data[i], "name"); if (!nm) continue;
+    out[nm] = { row: i + 1, emailedAt: v(data[i], "emailed at"), updatedAt: v(data[i], "updated at"),
+                movedFrom: v(data[i], "moved from"), movedTo: v(data[i], "moved to"), movedAt: v(data[i], "moved at"),
+                undoneAt: v(data[i], "undone at"), finished: v(data[i], "finished") };
   }
   return out;
 }
 
-/** Writes (or adds) a member's row for the round. values: { emailedAt, updatedAt, faculty, course, year, changed }. */
+/**
+ * Writes (or adds) a member's row for the round. values may hold: emailedAt, updatedAt,
+ * faculty, course, year, changed, movedFrom, movedTo, movedAt, undoneAt, startsIn,
+ * finalYear, finished. A new row goes in with one append.
+ */
 function cuWriteRow_(ss, roundId, member, values, existing) {
   var sh = ensureCourseUpdatesSheet_(ss), hm = headerIndexMap_(sh);
+  var keys = { "emailed at": values.emailedAt, "updated at": values.updatedAt, "course faculty": values.faculty,
+               "course name": values.course, "year of study": values.year, "changed": values.changed,
+               "moved from": values.movedFrom, "moved to": values.movedTo, "moved at": values.movedAt,
+               "undone at": values.undoneAt, "starts in": values.startsIn, "final year": values.finalYear, "finished": values.finished };
   var row = existing && existing.row;
   if (!row) {
-    var r = new Array(COURSE_UPDATES_HEADERS_.length).fill("");
+    var width = Math.max(sh.getLastColumn(), COURSE_UPDATES_HEADERS_.length), r = new Array(width).fill("");
     r[hm["round"]] = roundId; r[hm["name"]] = member.name; r[hm["email"]] = member.email || "";
+    Object.keys(keys).forEach(function (h) { if (keys[h] !== undefined && hm[h] != null) r[hm[h]] = keys[h]; });
     sh.appendRow(r);
     row = sh.getLastRow();
+  } else {
+    Object.keys(keys).forEach(function (h) { if (keys[h] !== undefined && hm[h] != null) sh.getRange(row, hm[h] + 1).setValue(keys[h]); });
   }
-  function set(h, v) { if (v !== undefined && hm[h] != null) sh.getRange(row, hm[h] + 1).setValue(v); }
-  set("emailed at", values.emailedAt);
-  set("updated at", values.updatedAt);
-  set("course faculty", values.faculty);
-  set("course name", values.course);
-  set("year of study", values.year);
-  set("changed", values.changed);
   return row;
 }
 
 /**
  * Who the round covers, with their current details, in one pass over both sheets:
- * [{ name, email, faculty, course, year, status, row }]. Skips the statuses in
- * COURSE_UPDATE_SKIP_STATUSES, members who haven't finished onboarding, and members who
- * finished it on or after the round started (they've only just entered their details).
+ * [{ name, email, faculty, course, year, startsIn, finalYear, status, row }]. Skips the
+ * statuses in COURSE_UPDATE_SKIP_STATUSES, inactive members who'd have no screen showing
+ * the banner (anyone but On Hiatus / Unpaid Subscription), members who haven't finished
+ * onboarding, and members who finished it on or after the round started (they've only
+ * just entered their details).
  */
 function cuEligible_(ss, round) {
   var members = readAllMembers_(ss), byName = {};
@@ -13184,6 +13300,7 @@ function cuEligible_(ss, round) {
   var sheet = ss.getSheetByName(MEMBER_DETAILS_SHEET);
   if (!sheet || sheet.getLastRow() < 2) return [];
   var hm = headerIndexMap_(sheet), data = sheet.getDataRange().getValues(), skip = cuSkipStatuses_(), out = [], seen = {};
+  var withBanner = CU_INACTIVE_WITH_BANNER_.map(function (x) { return canonDetailStatus_(x); });
   function col(r, h) { return hm[h] != null ? r[hm[h]] : ""; }
   for (var i = 1; i < data.length; i++) {
     var nm = String(data[i][0] || "").trim(), m = byName[nm];
@@ -13191,14 +13308,71 @@ function cuEligible_(ss, round) {
     seen[nm] = true;
     var status = canonDetailStatus_(col(data[i], "member status"));
     if (skip.indexOf(status) !== -1) continue;
+    if (!m.active && withBanner.indexOf(status) === -1) continue;
     if (String(col(data[i], "onboarding completed") || "").trim().toLowerCase() !== "yes") continue;
     var done = col(data[i], "completed at");
     var doneDay = done instanceof Date ? Utilities.formatDate(done, Session.getScriptTimeZone(), "yyyy-MM-dd") : String(done || "").slice(0, 10);
     if (round && /^\d{4}-\d{2}-\d{2}$/.test(doneDay) && doneDay >= round.startsOn) continue;
     out.push({ name: nm, email: String(m.email || col(data[i], "email") || "").trim(), status: status, row: i + 1,
                faculty: String(col(data[i], "course faculty") || "").trim(), course: String(col(data[i], "course name") || "").trim(),
-               year: String(col(data[i], "year of study") || "").trim() });
+               year: String(col(data[i], "year of study") || "").trim(),
+               startsIn: cuCleanMonth_(col(data[i], CU_STARTS_IN_HEADER_.toLowerCase())),
+               finalYear: String(col(data[i], CU_FINAL_YEAR_HEADER_.toLowerCase()) || "").trim().toLowerCase() === "yes" });
   }
+  return out;
+}
+
+/**
+ * What the round does for this member's year: "move" (to the next year), "ask" (final year
+ * or 6th: ask whether they've finished), or "" (nothing: not their month, not a status that
+ * moves up, already done this round, or no year on file).
+ */
+function cuMoveUpAction_(p, round, row) {
+  if (!round || !p.startsIn || p.startsIn !== cuRoundMonthName_(round)) return "";
+  if (cuMoveUpStatuses_().indexOf(p.status) === -1) return "";
+  if (row && (row.movedAt || row.updatedAt || row.finished)) return "";
+  if (COURSE_UPDATE_YEARS_.indexOf(p.year) === -1) return "";
+  if (p.finalYear || !cuNextYear_(p.year)) return "ask";
+  return "move";
+}
+
+/**
+ * Does the round's move-ups for these people (each at most once a round), under the script
+ * lock. Updates p.year and rows[p.name] in place. Stops at budgetMs (0 = no limit); the rest
+ * happen the next run or when the member opens the app. Returns { moved, asked, stoppedAt }.
+ */
+function cuMoveUps_(ss, round, people, rows, budgetMs, t0) {
+  var out = { moved: 0, asked: 0, stoppedAt: "" };
+  var due = people.filter(function (p) { return cuMoveUpAction_(p, round, rows[p.name]); });
+  if (!due.length) return out;
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(15000); } catch (e) { Logger.log("course move-up: busy, will try again"); return out; }
+  try {
+    var fresh = cuRoundRows_(ss, round.id);                 // re-read under the lock
+    var sheet = ss.getSheetByName(MEMBER_DETAILS_SHEET), hm = headerIndexMap_(sheet), yc = hm["year of study"];
+    for (var i = 0; i < due.length; i++) {
+      if (budgetMs && Date.now() - t0 > budgetMs) { out.stoppedAt = i + " of " + due.length; break; }
+      var p = due[i], act = cuMoveUpAction_(p, round, fresh[p.name]);
+      if (!act) continue;
+      var now = cuNow_();
+      if (act === "move" && yc != null) {
+        var to = cuNextYear_(p.year), from = p.year;
+        sheet.getRange(p.row, yc + 1).setValue(to);
+        fresh[p.name] = rows[p.name] = Object.assign(fresh[p.name] || {}, {
+          row: cuWriteRow_(ss, round.id, p, { movedFrom: from, movedTo: to, movedAt: now }, fresh[p.name]),
+          movedFrom: from, movedTo: to, movedAt: now });
+        p.year = to;
+        logActivity_(COURSE_MOVEUP_LOG_ACTION_, p.name, round.label + ": Year " + from + " → " + to + " (new year starts in " + p.startsIn + ")");
+        out.moved++;
+      } else if (act === "ask") {
+        fresh[p.name] = rows[p.name] = Object.assign(fresh[p.name] || {}, {
+          row: cuWriteRow_(ss, round.id, p, { finished: "Asked", movedAt: now, movedFrom: p.year, movedTo: p.year }, fresh[p.name]),
+          finished: "Asked", movedAt: now, movedFrom: p.year, movedTo: p.year });
+        out.asked++;
+      }
+    }
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
   return out;
 }
 
@@ -13211,19 +13385,28 @@ function getMyCourseUpdate() {
   if (!round) return null;
   var me = cuEligible_(ss, round).filter(function (p) { return p.email.toLowerCase() === email; })[0];
   if (!me) return null;
-  var done = cuRoundRows_(ss, round.id)[me.name];
+  var rows = cuRoundRows_(ss, round.id), done = rows[me.name];
   if (done && done.updatedAt) return null;
+  // Their month, and the daily job hasn't reached them yet: move them up now.
+  if (cuMoveUpAction_(me, round, done)) { cuMoveUps_(ss, round, [me], rows, 0, Date.now()); done = rows[me.name]; }
   var faculties = [];
   try { faculties = (getConfigLists() || {}).faculties || []; } catch (e) {}
   if (!faculties.length) faculties = COURSE_FACULTIES.slice();
+  var moved = done && done.movedAt && !done.undoneAt && done.finished !== "Asked" && done.movedTo && done.movedTo !== done.movedFrom;
   return { round: round.id, label: round.label, startsOn: round.startsOn,
-           current: { courseFaculty: me.faculty, courseName: me.course, yearOfStudy: me.year },
+           current: { courseFaculty: me.faculty, courseName: me.course, yearOfStudy: me.year,
+                      yearStartsIn: me.startsIn, finalYear: me.finalYear },
+           moveUp: moved ? { from: done.movedFrom, to: done.movedTo } : null,
+           finishing: !!(done && done.finished === "Asked" && !done.undoneAt),
+           months: cuMonthNames_(), roundMonth: cuRoundMonthName_(round),
            faculties: faculties, years: COURSE_UPDATE_YEARS_.slice() };
 }
 
 /**
  * The member checks their details in the panel and saves: straight to Member Details, no
  * approval, once per round. Saving unchanged details counts as "still right".
+ * changes: { courseFaculty, courseName, yearOfStudy, yearStartsIn ("" = not sure),
+ *            finalYear (true/false), finished ("yes" | "no", only when the panel asked) }
  */
 function saveMyCourseUpdate(changes) {
   return guardedCall_("saveMyCourseUpdate", saveMyCourseUpdateCore_, arguments);
@@ -13246,31 +13429,65 @@ function saveMyCourseUpdateCore_(changes) {
   if (!course) throw new Error("Type your course.");
   if (COURSE_UPDATE_YEARS_.indexOf(year) === -1) throw new Error("Choose your year of study.");
   if (faculty.length > 60 || course.length > 120) throw new Error("That’s too long. Shorten the faculty or course name.");
+  var startsRaw = changes.yearStartsIn === undefined ? me.startsIn : String(changes.yearStartsIn || "").trim();
+  var startsIn = cuCleanMonth_(startsRaw);
+  if (startsRaw && !startsIn) throw new Error("Choose the month your new year of study starts, or “Not sure”.");
+  var finalYear = changes.finalYear === undefined ? me.finalYear : !!changes.finalYear;
+  var asking = !!(prev && prev.finished === "Asked" && !prev.undoneAt);
+  var finished = String(changes.finished || "").trim().toLowerCase();
+  if (asking && finished !== "yes" && finished !== "no") throw new Error("Say whether you’ve finished your course.");
+  if (!asking) finished = "";
+
+  // Learned month: no month given or on file, and they moved themselves up one year in this check.
+  var learned = false;
+  if (!startsIn && !me.startsIn && cuNextYear_(me.year) && cuNextYear_(me.year) === year && !(prev && prev.movedAt)) {
+    startsIn = cuRoundMonthName_(round); learned = true;
+  }
+
+  // Finished: the Alumnus request goes first, so a refusal (a request already waiting) changes nothing.
+  var request = null;
+  if (finished === "yes") request = cuRequestAlumnus_(ss, me, round, faculty, course);
 
   var changed = faculty !== me.faculty || course !== me.course || year !== me.year;
+  var sheet = ss.getSheetByName(MEMBER_DETAILS_SHEET), hm = headerIndexMap_(sheet);
   if (changed) {
-    var sheet = ss.getSheetByName(MEMBER_DETAILS_SHEET), hm = headerIndexMap_(sheet);
     if (hm["course faculty"] != null) sheet.getRange(me.row, hm["course faculty"] + 1).setValue(faculty);
     if (hm["course name"] != null) sheet.getRange(me.row, hm["course name"] + 1).setValue(course);
     if (hm["year of study"] != null) sheet.getRange(me.row, hm["year of study"] + 1).setValue(year);
   }
-  var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm:ss");
-  cuWriteRow_(ss, round.id, me, { updatedAt: now, faculty: faculty, course: course, year: year, changed: changed ? "Yes" : "No" }, prev);
+  if (startsIn !== me.startsIn || finalYear !== me.finalYear) {
+    hm = cuEnsureDetailCols_(sheet);
+    if (startsIn !== me.startsIn) sheet.getRange(me.row, hm[CU_STARTS_IN_HEADER_.toLowerCase()] + 1).setValue(startsIn);
+    if (finalYear !== me.finalYear) sheet.getRange(me.row, hm[CU_FINAL_YEAR_HEADER_.toLowerCase()] + 1).setValue(finalYear ? "Yes" : "");
+  }
+  cuWriteRow_(ss, round.id, me, { updatedAt: cuNow_(), faculty: faculty, course: course, year: year, changed: changed ? "Yes" : "No",
+                                  startsIn: startsIn, finalYear: finalYear ? "Yes" : "", finished: finished ? (finished === "yes" ? "Yes" : "No") : undefined }, prev);
 
   var bits = [];
   if (faculty !== me.faculty) bits.push("Faculty " + (me.faculty || "—") + " → " + faculty);
   if (course !== me.course) bits.push("Course " + (me.course || "—") + " → " + course);
   if (year !== me.year) bits.push("Year " + (me.year || "—") + " → " + year);
+  if (startsIn !== me.startsIn) bits.push("New year starts in " + (startsIn || "not sure") + (learned ? " (from this check)" : ""));
+  if (finalYear !== me.finalYear) bits.push(finalYear ? "Final year" : "Not final year");
+  if (finished) bits.push(finished === "yes" ? "Finished their course: asked to be marked Alumnus" : "Hasn’t finished their course");
+  if (prev && prev.movedAt && prev.movedTo && prev.movedTo !== prev.movedFrom && !prev.undoneAt) bits.unshift(year === prev.movedTo ? "Confirmed the move up to " + year : "Corrected the move up");
   logActivity_(COURSE_UPDATE_LOG_ACTION_, me.name, round.label + ": " + (bits.length ? bits.join(" | ") : "no change"));
-  return { success: true, changed: changed, round: round.id,
-           current: { courseFaculty: faculty, courseName: course, yearOfStudy: year } };
+  return { success: true, changed: changed, round: round.id, learned: learned, alumnusRequested: !!request,
+           current: { courseFaculty: faculty, courseName: course, yearOfStudy: year, yearStartsIn: startsIn, finalYear: finalYear } };
+}
+
+/** Sends the admins an Alumnus request for a member who says they've finished. Throws if one is already waiting. */
+function cuRequestAlumnus_(ss, me, round, faculty, course) {
+  var reason = "Finished " + (course || "their course") + (faculty ? " (" + faculty + ")" : "") + ". Said so in the " + round.label + " course check.";
+  return membershipRequestAppend_(ss, { name: me.name, email: me.email }, ALUMNUS_REQUEST_TYPE_, reason, { from: "course check", round: round.id });
 }
 
 /**
  * Daily job step: on a round's first day (and the next COURSE_UPDATE_CATCHUP_DAYS_ days, for
- * anyone a run didn't reach), email everyone the round covers who hasn't been emailed or
- * checked their details yet. Stops after budgetMs so it can't use up the daily job's time;
- * the rest go the next morning. Returns { round, emailed, failed, stoppedAt }.
+ * anyone a run didn't reach), move up the members whose new year starts this month, then
+ * email everyone the round covers who hasn't been emailed or checked their details yet.
+ * Stops after budgetMs so it can't use up the daily job's time; the rest go the next
+ * morning. Returns { round, moved, asked, emailed, failed, stoppedAt }.
  */
 function cuDailyTasks_(ss, budgetMs) {
   var t0 = Date.now(), today = todayStr_(), round = cuCurrentRound_(today);
@@ -13278,46 +13495,120 @@ function cuDailyTasks_(ss, budgetMs) {
   var sp = round.startsOn.split("-"), last = new Date(+sp[0], +sp[1] - 1, +sp[2] + COURSE_UPDATE_CATCHUP_DAYS_, 12);
   if (today > Utilities.formatDate(last, Session.getScriptTimeZone(), "yyyy-MM-dd")) return { round: round.id, closed: true };
   var people = cuEligible_(ss, round), rows = cuRoundRows_(ss, round.id);
+  var mv = cuMoveUps_(ss, round, people, rows, budgetMs, t0);
+  if (mv.stoppedAt) return { round: round.id, moved: mv.moved, asked: mv.asked, emailed: 0, failed: 0, stoppedAt: "move-ups " + mv.stoppedAt };
   var todo = people.filter(function (p) { var r = rows[p.name]; return p.email && !(r && (r.emailedAt || r.updatedAt)); });
   var layout = buildEmail_("%%CU_BODY%%", { headerTitle: "Course check", headerSubtitle: round.label, signatureKey: "general" });
   var appUrl = APP_URL || ScriptApp.getService().getUrl();
   var emailed = 0, failed = 0, stoppedAt = "";
   for (var i = 0; i < todo.length; i++) {
     if (budgetMs && Date.now() - t0 > budgetMs) { stoppedAt = i + " of " + todo.length; Logger.log("cuDailyTasks_: stopped early at " + stoppedAt); break; }
-    var p = todo[i];
+    var p = todo[i], r = rows[p.name] || {}, kind = cuEmailKind_(r);
     try {
-      MailApp.sendEmail({ to: p.email, name: EMAIL_FROM_NAME, subject: "Is your course and year still right?",
-                          htmlBody: layout.replace("%%CU_BODY%%", cuEmailBody_(p, round, appUrl)) });
+      MailApp.sendEmail({ to: p.email, name: EMAIL_FROM_NAME,
+                          subject: kind === "moved" ? "We’ve moved you up a year. Is that right?" : kind === "ask" ? "Have you finished your course?" : "Is your course and year still right?",
+                          htmlBody: layout.replace("%%CU_BODY%%", cuEmailBody_(p, round, appUrl, r)) });
       emailed++;
-      cuWriteRow_(ss, round.id, p, { emailedAt: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm:ss") }, rows[p.name]);
+      rows[p.name] = Object.assign(r, { row: cuWriteRow_(ss, round.id, p, { emailedAt: cuNow_() }, r.row ? r : null), emailedAt: cuNow_() });
     } catch (e) { failed++; Logger.log("course check email to " + p.name + ": " + e); }
   }
-  return { round: round.id, emailed: emailed, failed: failed, stoppedAt: stoppedAt };
+  return { round: round.id, moved: mv.moved, asked: mv.asked, emailed: emailed, failed: failed, stoppedAt: stoppedAt };
 }
 
-function cuEmailBody_(p, round, appUrl) {
-  var first = subsEsc_(String(p.name || "").split(" ")[0] || "there");
+function cuEmailKind_(r) {
+  if (!r || !r.movedAt || r.undoneAt) return "";
+  if (r.finished === "Asked") return "ask";
+  return r.movedTo && r.movedTo !== r.movedFrom ? "moved" : "";
+}
+
+function cuEmailBody_(p, round, appUrl, r) {
+  var first = subsEsc_(String(p.name || "").split(" ")[0] || "there"), kind = cuEmailKind_(r);
   var have = [p.faculty, p.course, p.year ? p.year + " year" : ""].filter(Boolean).map(subsEsc_).join(" · ");
-  return "<p>Hi " + first + ",</p>"
-    + "<p>It’s time for the Chorale’s course check. Your course and year of study help us plan rehearsals around exams and know who’s graduating.</p>"
-    + "<p>We have you as: <b>" + (have || "nothing yet") + "</b>.</p>"
-    + "<p>Open the attendance system and you’ll see a note asking you to check these. Change anything that’s out of date, or confirm they’re still right. It takes a few seconds.</p>"
-    + '<p style="margin:22px 0"><a href="' + appUrl + '" target="_blank" style="display:inline-block;background:#14110F;color:#FBF7EE;padding:11px 24px;border-radius:10px;text-decoration:none;font-weight:600;font-size:13px;">Check my details &rarr;</a></p>';
+  var h = "<p>Hi " + first + ",</p>";
+  if (kind === "moved") {
+    h += "<p>You told us your new year of study starts in " + subsEsc_(p.startsIn) + ", so we’ve moved you up from " + subsEsc_(r.movedFrom) +
+         " to <b>" + subsEsc_(r.movedTo) + " year</b>.</p>"
+      + "<p>We now have you as: <b>" + (have || "nothing yet") + "</b>.</p>"
+      + "<p>Open the attendance system and you’ll see a note asking you to check this. Confirm it, or correct anything that’s wrong. It takes a few seconds.</p>";
+  } else if (kind === "ask") {
+    h += "<p>You told us " + (p.finalYear ? "you’re in your final year" : "you’re in " + subsEsc_(p.year) + " year") + ", and your new year of study starts in " + subsEsc_(p.startsIn) + ". " +
+         "<b>Have you finished your course?</b></p>"
+      + "<p>We have you as: <b>" + (have || "nothing yet") + "</b>.</p>"
+      + "<p>Open the attendance system and you’ll see a note asking you. If you’ve finished, we’ll ask an admin to mark you as an alumnus. If not, check your details and carry on.</p>";
+  } else {
+    h += "<p>It’s time for the Chorale’s course check. Your course and year of study help us plan rehearsals around exams and know who’s graduating.</p>"
+      + "<p>We have you as: <b>" + (have || "nothing yet") + "</b>.</p>"
+      + "<p>Open the attendance system and you’ll see a note asking you to check these. Change anything that’s out of date, or confirm they’re still right. It takes a few seconds.</p>";
+    if (!p.startsIn) h += "<p>We’ll also ask which month your new year of study starts, so we can move you up a year automatically from now on.</p>";
+  }
+  return h + '<p style="margin:22px 0"><a href="' + appUrl + '" target="_blank" style="display:inline-block;background:#14110F;color:#FBF7EE;padding:11px 24px;border-radius:10px;text-decoration:none;font-weight:600;font-size:13px;">Check my details &rarr;</a></p>';
 }
 
-/** EDITOR - who this round covers and where each stands (Run passes no arguments). */
+/** EDITOR - who this round covers and where each stands, and who the next round moves up (Run passes no arguments). */
 function previewCourseCheck() {
   requireMaintainer_(false);
   var ss = getLiveSpreadsheet_(), round = cuCurrentRound_();
-  var next = cuNextRoundStart_();
-  if (!round) { Logger.log("No course check has started yet. Next one: " + next + "."); return; }
-  var people = cuEligible_(ss, round), rows = cuRoundRows_(ss, round.id), updated = 0, emailed = 0;
-  people.forEach(function (p) { var r = rows[p.name]; if (r && r.updatedAt) updated++; else if (r && r.emailedAt) emailed++; });
+  var next = cuNextRoundStart_(), nextMonth = next ? CU_MONTH_NAMES_[parseInt(next.slice(5, 7), 10) - 1] : "";
+  var nextRound = next ? { id: next.slice(0, 7), startsOn: next } : null;
+  var people = cuEligible_(ss, round || nextRound);
+  var known = people.filter(function (p) { return p.startsIn; }).length;
+  var nm = 0, na = 0;
+  if (nextRound) people.forEach(function (p) { var a = cuMoveUpAction_(p, nextRound, null); if (a === "move") nm++; else if (a === "ask") na++; });
+  var tail = " Months known for " + known + " of " + people.length + ". Next one: " + (next || "none") +
+             (next ? " (" + nextMonth + "): " + nm + " would move up, " + na + " would be asked whether they’ve finished." : ".");
+  if (!round) { Logger.log("No course check has started yet." + tail); return; }
+  var rows = cuRoundRows_(ss, round.id), updated = 0, emailed = 0, moved = 0, asked = 0, undone = 0;
+  people.forEach(function (p) {
+    var r = rows[p.name]; if (!r) return;
+    if (r.updatedAt) updated++; else if (r.emailedAt) emailed++;
+    if (!r.movedAt) return;
+    if (r.undoneAt) undone++;
+    else if (r.movedTo === r.movedFrom) asked++;
+    else moved++;
+  });
   Logger.log("Course check " + round.label + " (from " + round.startsOn + "): " + people.length + " covered, " + updated +
-             " checked their details, " + emailed + " emailed and waiting, " + (people.length - updated - emailed) + " not emailed yet. Next one: " + next + ".");
+             " checked their details, " + emailed + " emailed and waiting, " + (people.length - updated - emailed) + " not emailed yet. " +
+             "Moved up " + moved + ", asked whether finished " + asked + (undone ? ", undone " + undone : "") + "." + tail);
 }
 function cuNextRoundStart_() {
   var today = todayStr_(), y = parseInt(today.slice(0, 4), 10), best = "";
   [y, y + 1].forEach(function (yr) { cuMonths_().forEach(function (m) { var s = cuRoundStart_(yr, m); if (s > today && (!best || s < best)) best = s; }); });
   return best;
+}
+
+/**
+ * EDITOR - undo this round's automatic move-ups for members who haven't checked their
+ * details yet (Run passes no arguments). Their year goes back to what it was, if nobody has
+ * changed it since. Members who already confirmed or corrected keep what they saved.
+ * Emails already sent can't be unsent: the log line says how many went out.
+ */
+function undoCourseMoveUps() {
+  requireMaintainer_(false);
+  var ss = getLiveSpreadsheet_(), round = cuCurrentRound_();
+  if (!round) { Logger.log("No course check has started yet: nothing to undo."); return; }
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(15000); } catch (e) { throw new Error("The system is busy - please try again in a moment."); }
+  var undone = 0, kept = 0, changedSince = 0, emailed = 0;
+  try {
+    var rows = cuRoundRows_(ss, round.id), people = cuEligible_(ss, round), byName = {};
+    people.forEach(function (p) { byName[p.name] = p; });
+    var sheet = ss.getSheetByName(MEMBER_DETAILS_SHEET), yc = headerIndexMap_(sheet)["year of study"];
+    Object.keys(rows).forEach(function (nm) {
+      var r = rows[nm];
+      if (!r.movedAt || r.undoneAt) return;
+      if (r.updatedAt) { kept++; return; }
+      var p = byName[nm];
+      if (r.movedTo !== r.movedFrom) {
+        if (!p || p.year !== r.movedTo || yc == null) { changedSince++; return; }
+        sheet.getRange(p.row, yc + 1).setValue(r.movedFrom);
+        logActivity_(COURSE_MOVEUP_LOG_ACTION_, nm, round.label + ": undone, Year " + r.movedTo + " → " + r.movedFrom);
+      }
+      cuWriteRow_(ss, round.id, p || { name: nm }, { undoneAt: cuNow_() }, r);
+      if (r.emailedAt) emailed++;
+      undone++;
+    });
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  Logger.log("Course check " + round.label + ": undid " + undone + " move-up(s)" + (emailed ? " (" + emailed + " had already been emailed about it)" : "") +
+             ". Kept " + kept + " that members had already confirmed or corrected" + (changedSince ? ", and " + changedSince + " whose year had changed since" : "") + ".");
 }
